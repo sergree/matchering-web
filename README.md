@@ -1,35 +1,49 @@
-[![Buy Me A Coffee](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://t.me/tribute/app?startapp=de85)
+# Matchering Web
 
-# Matchering WEB
+Master a mix in your browser. Pick a finished track you like, and [Matchering](https://github.com/sergree/matchering) will use it as a reference for loudness, tonal balance and stereo width.
 
-### Handy Matchering 2.0 Containerized Web Application
+## Docker
 
-Minimal web application for easy and convenient use of the **[Matchering python library][Matchering]** in your browser locally using **[Docker]**.
+Install [Docker](https://docs.docker.com/get-started/get-docker/) and start it. The current [image](https://hub.docker.com/r/sergree/matchering-web/tags) is built for `linux/amd64`.
 
-## Features
+For a first install, open a terminal and run this command once. To replace an existing installation, see [Updating](#updating).
 
-- Minimal and responsive design
-- File drag-and-drop support
-- Designed and optimized for home and in-house use
-- **WAV 44.1 kHz 16-bit** and **24-bit** results
-- **FLAC** in-browser preview
+```sh
+docker run -d -p 127.0.0.1:8360:8360 -v mgw-data:/app/data --name mgw-app --restart always sergree/matchering-web
+```
 
-### Visit **[Matchering main repo][Matchering]** to learn more about it!
+Give the app a few seconds to start, then open [http://127.0.0.1:8360](http://127.0.0.1:8360) on the same computer.
 
-## Installation and Usage
+1. Drop your mix onto **Target**.
+2. Drop a finished track onto **Reference**. Processing starts as soon as both tracks are in.
+3. Switch between **Original** and **Matchered** to compare the previews.
+4. Download your master as a 16-bit or 24-bit WAV at 44.1 kHz. Save it before clicking **Make Another**. The app only shows the current result.
 
-Follow **[here](https://github.com/sergree/matchering/tree/master#docker-image---the-easiest-way)** for installation steps.
+The app runs in the background and starts again when Docker restarts. To stop it, run `docker stop mgw-app`. To start it again, run `docker start mgw-app`.
 
-### IMPORTANT: Read the [Keep the Privacy] page if you would like to host our web application publicly!
+## Updating
 
-## A Coffee
+These commands replace the `mgw-app` container and reuse the `mgw-data` volume. If you used a different name, port or storage location, adjust the commands to match your setup.
 
-If our application saved your time or money, you may:
+Wait for any mix in progress to finish. Run these commands one at a time. If a command fails, stop there.
 
-[![Buy Me A Coffee](https://t.me/tribute/app?startapp=de85)
+```sh
+docker pull sergree/matchering-web
+docker stop mgw-app
+docker rm mgw-app
+docker run -d -p 127.0.0.1:8360:8360 -v mgw-data:/app/data --name mgw-app --restart always sergree/matchering-web
+```
 
-**Thank you!**
+Give the app a few seconds to start, then reopen [http://127.0.0.1:8360](http://127.0.0.1:8360).
 
-[Matchering]: https://github.com/sergree/matchering
-[Docker]: https://www.docker.com/
-[Keep the Privacy]: https://github.com/sergree/matchering/wiki/Keep-the-Privacy
+## Privacy
+
+The browser sends both tracks to the computer running Matchering Web. With the setup above, that's your own computer. The app has no login. Keep it off the public internet.
+
+Use an up-to-date Docker release. On [Docker Engine versions before 28](https://docs.docker.com/engine/network/port-publishing/), other devices on the same network segment may be able to reach a port bound to `127.0.0.1`.
+
+**Matchering Box.** Running the app on another computer? Only do this on a trusted network. Replace `127.0.0.1` in both the command and the browser address with that computer's LAN address. Anyone who can reach the port can use the app.
+
+---
+
+[Support Matchering on Tribute](https://t.me/tribute/app?startapp=de85)
