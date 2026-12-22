@@ -1,12 +1,31 @@
-.idea
-.vagrant
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.ty_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Frontend
+node_modules/
+src/matchering_web/static/
+
+# Local files
+.env
+.env.*
+!.env.example
+.idea/
 .DS_Store
-__pycache__
 desktop.ini
 
-*.pyc
+# Local data and tools from 0.1.x
 *.sqlite3
 migrations/
 media/
-
+.vagrant/
 Vagrantfile
