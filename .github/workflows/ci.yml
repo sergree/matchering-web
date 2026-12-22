@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop, master]
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.13.15"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  python:
+    name: Ruff, ty, and the built wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      - run: uv sync --locked
+      - run: uv run --locked ruff check .
+      - run: uv run --locked ruff format --check .
+      - run: uv run --locked ty check
+      - name: Build the wheel and test it instead of the sources
+        run: |
+          uv build
+          uv sync --locked --no-install-project
+          uv pip install --no-deps dist/*.whl
+          location="$(uv run --no-sync python -c 'import matchering_web; print(matchering_web.__file__)')"
+          case "$location" in
+            "$PWD/.venv/lib/"*) echo "imported from $location" ;;
+            *) echo "::error::matchering_web came from $location, not from the installed wheel"; exit 1 ;;
+          esac
+          uv run --no-sync pytest
