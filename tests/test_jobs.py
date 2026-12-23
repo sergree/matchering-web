@@ -17,28 +17,29 @@ import matchering as mg
 import pytest
 from fastapi.testclient import TestClient
 
-from matchering_web.app import API, COOKIE
-from matchering_web.jobs import INTERRUPTED, Job, JobManager, Stage, _master
+from matchering_web.app import API
+from matchering_web.jobs import INTERRUPTED, Item, Job, JobManager, Stage
+from matchering_web.worker import master
 
-from .helpers import BASE, MARKER, Api, Server, gone, nan_bytes, starts, wav_bytes, worker_of
+from .helpers import (
+    BASE,
+    COOKIE,
+    MARKER,
+    Api,
+    Server,
+    gone,
+    hidden_link,
+    library_message,
+    nan_bytes,
+    starts,
+    wav_bytes,
+    worker_of,
+)
 
 if TYPE_CHECKING:
     from multiprocessing.process import BaseProcess
 
     from matchering_web.storage import Storage
-
-
-def library_message(code: int) -> str:
-    return str(mg.ModuleError(mg.Code(code))).split(": ", 1)[1]
-
-
-def first_output_link(server: Server, job_id: str) -> str:
-    """The link to a real output of the job, although the API has not given it out yet."""
-    session = server.storage.session(server.client.cookies.get(COOKIE))
-    assert session is not None
-    job = server.jobs.lookup(session, job_id)
-    assert job is not None
-    return f"{API}/jobs/{job_id}/files/{next(iter(job.folder.outputs))}"
 
 
 def test_the_same_key_returns_the_same_job_and_other_files_conflict(server: Server) -> None:
@@ -78,7 +79,7 @@ def test_the_same_key_sent_at_once_still_makes_one_job(server: Server) -> None:
 
     def submit(_: int) -> Job | None:
         both.wait(timeout=10)
-        return jobs.submit(session, target["file_id"], reference["file_id"], "double-click")
+        return jobs.submit(session, [target["file_id"]], [reference["file_id"]], "double-click")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         first, second = list(pool.map(submit, range(2)))
@@ -94,8 +95,8 @@ def test_cancel_before_and_during_work_and_the_next_pair_still_works(server: Ser
     status = api.at_stage(running, "loading")
     assert status["state"] == "running"
     assert status["items"][0] == {"target_id": mix["file_id"], "state": "running", "stage": "loading"}
-    # The outputs are already being written, yet nothing is downloadable before the job is done
-    assert server.client.get(first_output_link(server, running)).status_code == 404
+    # The outputs are already being written, yet nothing is downloadable before the mix is done
+    assert server.client.get(hidden_link(server, running)).status_code == 404
     # One queue for everything: the next job waits
     queued = api.start(mix["file_id"], reference["file_id"], "queued")["job_id"]
     assert api.status(queued)["state"] == "queued"
@@ -111,10 +112,10 @@ def test_cancel_before_and_during_work_and_the_next_pair_still_works(server: Ser
     assert not list(server.data.joinpath("jobs").iterdir())
     # Two jobs held the same inputs: each pin is released exactly once
     session = server.storage.session(server.client.cookies.get(COOKIE))
-    held = [server.storage.file(session, file["file_id"]) for file in (mix, reference)]
-    assert [file.pins if file else None for file in held] == [0, 0]
+    assert session is not None
+    assert [session.files[upload["file_id"]].pins for upload in (mix, reference)] == [0, 0]
     # The real worker goes on where the slow one stopped
-    jobs.worker = _master
+    jobs.worker = master
     after = api.settled(api.start(mix["file_id"], reference["file_id"], "after")["job_id"])
     assert (after["state"], after["items"][0]["state"]) == ("done", "done")
 
@@ -134,7 +135,7 @@ def test_a_killed_worker_fails_its_job_and_the_queue_goes_on(server: Server, idl
     assert not worker.is_alive() and jobs.process is None
     assert gone(server, f"jobs/{job_id}")
     assert not list(server.data.joinpath("jobs").iterdir())
-    jobs.worker = _master
+    jobs.worker = master
     short = api.upload("short.wav", wav_bytes(4, seed=3))
     assert api.settled(api.start(short["file_id"], reference["file_id"], "next")["job_id"])["state"] == "done"
 
@@ -157,7 +158,7 @@ def test_the_mix_as_its_own_reference_fails_with_the_library_code(server: Server
     # A handled library error ends in an ordinary exit, not in a killed process
     assert worker.exitcode == 0
     # Nothing is downloadable from a failed job, not even by a real output ID
-    assert server.client.get(first_output_link(server, job_id)).status_code == 404
+    assert server.client.get(hidden_link(server, job_id)).status_code == 404
 
 
 def test_messages_that_the_worker_left_in_the_pipe_are_read() -> None:
@@ -169,10 +170,11 @@ def test_messages_that_the_worker_left_in_the_pipe_are_read() -> None:
     sender.send(("error", str(mg.ModuleError(mg.Code.ERROR_TARGET_EQUALS_REFERENCE))))
     sender.close()
     nothing: Any = cast("Any", None)
-    job = Job("id", nothing, "key", nothing, nothing)
+    item = Item(nothing, nothing)
     exited = cast("BaseProcess", SimpleNamespace(sentinel=gone))
-    JobManager(cast("Storage", None), "/api/v1/jobs")._listen(job, receiver, exited)
-    assert (job.stage, job.reported, job.code) == (Stage.LOADING, "error", 4005)
+    manager = JobManager(cast("Storage", None), "/api/v1/jobs")
+    manager._listen(receiver, exited, lambda: manager._feed(item, receiver))
+    assert (item.stage, item.reported, item.code) == (Stage.LOADING, "error", 4005)
 
 
 def test_stopping_the_queue_leaves_no_worker_and_starts_nothing_else(server: Server, idle: Callable[..., None]) -> None:
@@ -206,12 +208,18 @@ def test_a_damaged_wav_passes_the_upload_and_fails_with_the_library_code(server:
 
 
 @pytest.mark.parametrize(
-    ("worker", "exitcode"), [("done_then_die", 3), ("error_then_die", 1), ("done_without_files", 0)]
+    ("worker", "exitcode"),
+    [
+        ("done_then_die", 3),
+        ("error_then_die", 1),
+        ("done_without_files", 0),
+        ("error_without_code", 0),
+    ],
 )
 def test_a_worker_whose_report_does_not_match_what_it_left_is_not_a_clean_exit(
     server: Server, liar: ModuleType, worker: str, exitcode: int
 ) -> None:
-    # The exit code and the files on disk must agree with the last message, whatever it says
+    # The exit code, the files on disk, and the code of a library message must agree with each other
     server.jobs.worker = getattr(liar, worker)
     api = server.api
     mix, reference = api.upload("mix.wav", wav_bytes(4, seed=1)), api.upload("reference.wav", wav_bytes(4, seed=2))

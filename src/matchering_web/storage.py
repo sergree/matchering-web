@@ -3,19 +3,21 @@
 
 """Sessions, uploaded files, job folders, and how long each of them stays."""
 
+import errno
 import logging
 import os
 import secrets
 import shutil
 import threading
 import time
-from collections.abc import Callable
+import zipfile
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import BinaryIO
 
 import soundfile as sf
 
-from .settings import MB, Settings
+from .settings import INTERNAL_RATE, MB, PREVIEW_FRAMES, Settings
 
 logger = logging.getLogger(__name__)
 
@@ -23,9 +25,20 @@ ID_BYTES = 32
 CHUNK = 1024 * 1024
 # The library decodes every input to float64, so each channel frame takes eight bytes
 DECODED_FRAME_BYTES = 8
+# Headers and chunks around the audio of a WAV, and what one analyzed reference takes as JSON
+WAV_HEADER = 4096
+PROFILE_BYTES = 1024 * 1024
 # Sizes that a writer leaves open, and the most chunks a WAV header may make the server walk
 OPEN_SIZES = frozenset({0, 0xFFFFFFFF})
 MAX_CHUNKS = 4096
+FULL_DISK = frozenset({errno.ENOSPC, errno.EDQUOT})
+PROFILE_FILE = "profile.mgprofile"
+ARCHIVE_FILE = "masters.zip"
+ARCHIVE_NAME = "Matchering masters.zip"
+DISK_FULL = "Not enough disk space on the server. Free up some space and upload the file again."
+NO_SPACE = "Not enough disk space on the server. Free up some space and try again."
+# Characters that no desktop accepts in a file name
+BAD_NAME_CHARS = frozenset('\\/:*?"<>|')
 
 OUTPUT_FILES = {
     "wav16": "master-16.wav",
@@ -39,15 +52,22 @@ DOWNLOAD_NAMES = {
     "preview_target": "{} preview (original).wav",
     "preview_result": "{} preview (mastered).wav",
 }
+# Most desktops allow 255 bytes for a file name. The longest place in the ZIP and the longest suffix take the rest.
+STEM_BYTES = 255 - len("9999 - ") - max(len(name.encode()) - 2 for name in DOWNLOAD_NAMES.values())
 
 
 class Rejected(Exception):
-    """An upload that the server does not keep."""
+    """An upload or a job that the server does not keep, with a stable code."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, status: int = 422) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.status = status
+
+
+class Stopped(Exception):
+    """The server is closing, so what nobody can fetch anymore is left alone."""
 
 
 @dataclass(frozen=True)
@@ -74,6 +94,10 @@ class File:
     expires_at: float
     pins: int = 0
 
+    @property
+    def decoded_bytes(self) -> int:
+        return self.meta.frames * self.meta.channels * DECODED_FRAME_BYTES
+
 
 @dataclass(eq=False)
 class Session:
@@ -87,8 +111,9 @@ class Session:
 
 @dataclass(frozen=True)
 class Output:
-    """One finished WAV of a job."""
+    """One file of a job that the client may download."""
 
+    output_id: str
     kind: str
     path: str
     filename: str
@@ -96,26 +121,52 @@ class Output:
 
 @dataclass(eq=False)
 class JobFolder:
-    """The working folder of one job and its inputs."""
+    """The working folder of one job, its inputs, and what may be downloaded from it."""
 
     job_id: str
     session: Session
     path: str
     inputs: list[File]
-    outputs: dict[str, Output]
+    tracks: list[dict[str, Output]]
+    profile: str
+    archive: str
+    outputs: dict[str, Output] = field(default_factory=dict)
     retired: bool = False
     expires_at: float = 0.0
+
+
+def master_bytes(meta: TrackInfo) -> int:
+    """Space that the 16-bit and the 24-bit master of one mix take."""
+    return 2 * WAV_HEADER + prepared_frames(meta) * 10
+
+
+def output_bytes(meta: TrackInfo) -> int:
+    """Space that both masters and both previews of one mix take."""
+    frames = prepared_frames(meta)
+    return master_bytes(meta) + 2 * (WAV_HEADER + min(frames, PREVIEW_FRAMES) * 4)
+
+
+def prepared_frames(meta: TrackInfo) -> int:
+    """Length of a track in frames once the library has brought it to its working rate."""
+    # The resampler rounds down to whole frames
+    return meta.frames * INTERNAL_RATE // meta.sample_rate
 
 
 class Storage:
     """Own the data directory and decide what is still there."""
 
-    def __init__(self, settings: Settings, clock: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self, settings: Settings, clock: Callable[[], float] = time.time, free: Callable[[str], int] | None = None
+    ) -> None:
         self.clock = clock
+        self.free = free or _free_bytes
         self._settings = settings
         self._lock = threading.Lock()
         self._sessions: dict[str, Session] = {}
         self._orphans: list[str] = []
+        # What running uploads have claimed and not written yet, with a lock of its own
+        self._claims_lock = threading.Lock()
+        self._claimed = 0
         self._files_dir = os.path.join(settings.data_dir, "files")
         self._jobs_dir = os.path.join(settings.data_dir, "jobs")
 
@@ -150,6 +201,10 @@ class Storage:
             session.last_seen = self.clock()
             return session
 
+    def lacks_room(self, needed: int) -> bool:
+        """Tell whether the disk of the data directory cannot take needed more bytes."""
+        return self.free(self._jobs_dir) < needed + self._settings.disk_reserve_bytes
+
     def add_file(self, session: Session, source: BinaryIO, name: str | None) -> File | None:
         """Copy an upload to disk, check its header, and keep it for the session."""
         file_id = new_id()
@@ -159,10 +214,22 @@ class Storage:
         try:
             with open(partial, "wb") as target:
                 while chunk := source.read(CHUNK):
+                    if not self._claim(len(chunk)):
+                        raise Rejected("not_enough_space", DISK_FULL, 507)
+                    try:
+                        target.write(chunk)
+                    finally:
+                        # The piece is on the disk now, or lost: it is no longer only claimed
+                        self._unclaim(len(chunk))
                     size += len(chunk)
-                    target.write(chunk)
             meta = self._inspect(partial)
             os.replace(partial, final)
+        except OSError as error:
+            self._forget(partial)
+            # Another upload or another program may have used the room that the claim still saw
+            if error.errno not in FULL_DISK:
+                raise
+            raise Rejected("not_enough_space", DISK_FULL, 507) from error
         except BaseException:
             self._forget(partial)
             raise
@@ -178,30 +245,102 @@ class Storage:
             return None
         return file
 
-    def file(self, session: Session, file_id: str) -> File | None:
-        """Find a file of the session that has not expired yet."""
-        with self._lock:
-            file = session.files.get(file_id)
-            if file is None or self.clock() >= file.expires_at:
-                return None
-            return file
+    def _claim(self, size: int) -> bool:
+        """Reserve room for the next piece of an upload; tell whether the disk can take it.
 
-    def create_job(self, session: Session, inputs: list[File]) -> JobFolder | None:
+        What running uploads have claimed and not written yet is not on the disk yet, so it is counted
+        as taken: two uploads at once cannot both spend the same free bytes, and none of them eats
+        into the reserve of the disk. The check and the claim share one short lock of their own.
+        """
+        with self._claims_lock:
+            if self.lacks_room(self._claimed + size):
+                return False
+            self._claimed += size
+            return True
+
+    def _unclaim(self, size: int) -> None:
+        with self._claims_lock:
+            self._claimed -= size
+
+    def admit(
+        self, session: Session, target_ids: Sequence[str], reference_ids: Sequence[str]
+    ) -> list[list[File]] | None:
+        """Check a whole job before anything is pinned: return its two lists of files, or None.
+
+        None means that a file is unknown or expired. Raise Rejected for what the server cannot take.
+        """
+        limits = self._settings
+        if len(target_ids) + len(reference_ids) > limits.max_files:
+            raise Rejected(
+                "too_many_files",
+                f"A job can include up to {limits.max_files} files, counting both mixes and references.",
+            )
+        taken: list[list[File]] = []
+        with self._lock:
+            now = self.clock()
+            for ids in (target_ids, reference_ids):
+                files: list[File] = []
+                taken.append(files)
+                for file_id in ids:
+                    file = session.files.get(file_id)
+                    if file is None or now >= file.expires_at:
+                        return None
+                    files.append(file)
+        files = [file for group in taken for file in group]
+        if sum(file.size for file in files) > limits.max_total_bytes:
+            raise Rejected("album_too_large", f"The combined file size exceeds {limits.max_total_bytes // MB} MiB.")
+        if sum(file.decoded_bytes for file in files) > limits.max_total_decoded_bytes:
+            raise Rejected(
+                "decoded_too_large",
+                f"The decoded audio exceeds {limits.max_total_decoded_bytes // MB} MiB in total.",
+            )
+        # The shared profile, the files of every mix, and a ZIP with both masters of every mix
+        needed = len(taken[1]) * PROFILE_BYTES + sum(output_bytes(file.meta) for file in taken[0])
+        if len(taken[0]) > 1:
+            needed += sum(master_bytes(file.meta) for file in taken[0])
+        if self.lacks_room(needed):
+            # The reserve is included: who frees exactly this much has enough the next time
+            wanted = needed + limits.disk_reserve_bytes
+            raise Rejected(
+                "not_enough_space",
+                f"Not enough disk space on the server. This job needs {(wanted + MB - 1) // MB} MiB free, "
+                "reserve included. Free up some space and try again.",
+                507,
+            )
+        return taken
+
+    def create_job(self, session: Session, targets: Sequence[File], references: Sequence[File]) -> JobFolder | None:
         """Make an empty job folder and protect its inputs until the job ends."""
         job_id = new_id()
         folder = os.path.join(self._jobs_dir, job_id)
-        os.mkdir(folder)
-        stem = _stem(inputs[0].name)
-        outputs = {}
-        for kind, file_name in OUTPUT_FILES.items():
-            outputs[new_id()] = Output(kind, os.path.join(folder, file_name), DOWNLOAD_NAMES[kind].format(stem))
-        record = JobFolder(job_id, session, folder, inputs, outputs)
+        created = False
+        try:
+            os.mkdir(folder)
+            created = True
+            tracks = self._tracks(folder, targets)
+        except OSError as error:
+            if created:
+                self._forget(folder)
+            if error.errno in FULL_DISK:
+                raise Rejected("not_enough_space", NO_SPACE, 507) from error
+            raise
+        record = JobFolder(
+            job_id=job_id,
+            session=session,
+            path=folder,
+            inputs=[*targets, *references],
+            tracks=tracks,
+            profile=os.path.join(folder, PROFILE_FILE),
+            archive=os.path.join(folder, ARCHIVE_FILE),
+        )
         with self._lock:
             now = self.clock()
             ready = self._sessions.get(session.token) is session and self._alive(session, now)
-            ready = ready and all(session.files.get(file.file_id) is file and now < file.expires_at for file in inputs)
+            ready = ready and all(
+                session.files.get(file.file_id) is file and now < file.expires_at for file in record.inputs
+            )
             if ready:
-                for file in inputs:
+                for file in record.inputs:
                     file.pins += 1
                     file.expires_at = now + self._settings.ttl_sec
                 session.jobs[job_id] = record
@@ -209,6 +348,23 @@ class Storage:
             self._forget(folder)
             return None
         return record
+
+    @staticmethod
+    def _tracks(folder: str, targets: Sequence[File]) -> list[dict[str, Output]]:
+        """Make a folder for every mix and name its four files; the folder name is the place in the request."""
+        width = max(2, len(str(len(targets))))
+        tracks = []
+        for number, target in enumerate(targets, start=1):
+            path = os.path.join(folder, f"{number:0{width}d}")
+            os.mkdir(path)
+            stem = _stem(target.name)
+            tracks.append(
+                {
+                    kind: Output(new_id(), kind, os.path.join(path, file_name), DOWNLOAD_NAMES[kind].format(stem))
+                    for kind, file_name in OUTPUT_FILES.items()
+                }
+            )
+        return tracks
 
     def knows(self, folder: JobFolder) -> bool:
         """Tell whether a job folder is still registered with its session."""
@@ -240,9 +396,15 @@ class Storage:
         """Remove the folder of a job that has nothing to download."""
         self._forget(folder.path)
 
-    def open_output(self, folder: JobFolder, output_id: str) -> tuple[BinaryIO, Output]:
-        """Open a finished output, or raise KeyError when it is gone.
+    def publish(self, folder: JobFolder, outputs: dict[str, Output]) -> None:
+        """List finished files for download: call it before their track or job shows as finished."""
+        with self._lock:
+            folder.outputs.update({output.output_id: output for output in outputs.values()})
 
+    def open_output(self, folder: JobFolder, output_id: str) -> tuple[BinaryIO, Output]:
+        """Open a finished output, or raise KeyError when there is none or it is gone.
+
+        Only published files are known here, so a track that is still being written stays out.
         The check and the open share one lock, so a cleanup cannot remove the file in between.
         A download that started in time keeps its handle and ends well.
         """
@@ -259,6 +421,29 @@ class Storage:
             except FileNotFoundError as error:
                 # Removed from disk after the check, for example by a cleanup that just ran
                 raise KeyError(output_id) from error
+
+    def discard(self, paths: Iterable[str]) -> None:
+        """Remove outputs that a track did not finish."""
+        for path in paths:
+            self._forget(path)
+
+    def pack(self, folder: JobFolder, entries: Sequence[tuple[str, str]], stopping: Callable[[], bool]) -> Output:
+        """Collect finished masters into one ZIP on disk, read and written in pieces."""
+        partial = folder.archive + ".part"
+        try:
+            with zipfile.ZipFile(partial, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
+                for name, path in entries:
+                    entry = zipfile.ZipInfo.from_file(path, name)
+                    with open(path, "rb") as source, archive.open(entry, "w") as target:
+                        while chunk := source.read(CHUNK):
+                            if stopping():
+                                raise Stopped
+                            target.write(chunk)
+            os.replace(partial, folder.archive)
+        except BaseException:
+            self._forget(partial)
+            raise
+        return Output(new_id(), "zip", folder.archive, ARCHIVE_NAME)
 
     def cleanup(self) -> None:
         """Remove expired uploads, job folders, and sessions that have nothing left."""
@@ -306,7 +491,7 @@ class Storage:
         if info.frames > limits.max_length_sec * info.samplerate:
             raise Rejected("too_long", f"The file is longer than {limits.max_length_sec} seconds")
         if info.frames * info.channels * DECODED_FRAME_BYTES > limits.max_decoded_bytes:
-            raise Rejected("decoded_too_large", f"Decoded audio is larger than {limits.max_decoded_bytes // MB} MB")
+            raise Rejected("decoded_too_large", f"The decoded audio exceeds {limits.max_decoded_bytes // MB} MiB.")
         return TrackInfo(
             info.format, info.subtype, info.samplerate, info.channels, info.frames, info.frames / info.samplerate
         )
@@ -326,9 +511,39 @@ class Storage:
                 self._orphans.append(path)
 
 
+def whole(path: str) -> bool:
+    """Tell whether a written WAV holds exactly the bytes that its header promises.
+
+    A writer that ran out of disk space can leave a file that opens well and ends early.
+    """
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(12)
+            size = os.fstat(handle.fileno()).st_size
+            if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+                return False
+            if int.from_bytes(head[4:8], "little") != size - 8:
+                return False
+            position = 12
+            while position + 8 <= size:
+                handle.seek(position)
+                header = handle.read(8)
+                length = int.from_bytes(header[4:8], "little")
+                if header[:4] == b"data":
+                    return length not in OPEN_SIZES and position + 8 + length <= size
+                position += 8 + length + (length & 1)
+    except OSError:
+        pass
+    return False
+
+
 def new_id() -> str:
     """Draw an identifier that is safe in a path and hard to guess."""
     return secrets.token_urlsafe(ID_BYTES)
+
+
+def _free_bytes(path: str) -> int:
+    return shutil.disk_usage(path).free
 
 
 def _ends_early(path: str) -> bool:
@@ -374,5 +589,10 @@ def _display_name(name: str | None) -> str:
 
 
 def _stem(name: str) -> str:
-    stem = "".join(char for char in os.path.splitext(name)[0].strip() if char.isprintable() and char != '"')
-    return stem[:80] or "track"
+    # The stem ends up in download headers and in the names inside the ZIP
+    stem = "".join(char for char in os.path.splitext(name)[0] if char.isprintable() and char not in BAD_NAME_CHARS)
+    stem = stem[:80]
+    # Whole characters go until the name fits its bytes: a desktop counts bytes, not characters
+    while len(stem.encode("utf-8")) > STEM_BYTES:
+        stem = stem[:-1]
+    return stem.strip(" .") or "track"

@@ -14,13 +14,12 @@ import numpy as np
 import soundfile as sf
 
 from matchering_web.app import API
-from matchering_web.jobs import Task, _master
-from matchering_web.storage import OUTPUT_FILES
+from matchering_web.worker import Task, master
 
-from .helpers import OUTPUTS, RATE, Server, wav_bytes, worker_of
+from .helpers import OUTPUTS, RATE, Server, processes_of, wav_bytes
 
 if TYPE_CHECKING:
-    from matchering_web.jobs import PipeEnd
+    from matchering_web.worker import PipeEnd
 
 
 def master_directly(folder: Path, mix: bytes, reference: bytes) -> dict[str, bytes]:
@@ -75,17 +74,19 @@ def test_two_mixes_mastered_with_one_uploaded_reference(server: Server, tmp_path
     assert len(server.app.state.jobs) == 0 and not list(server.data.joinpath("jobs").iterdir())
 
     for key, source, target in (("first", mix, first), ("second", other, api.upload("other.wav", other))):
-        accepted = api.start(target["file_id"], ref["file_id"], key)
-        assert accepted["state"] in ("queued", "running")
-        worker = worker_of(server)
-        status = api.settled(accepted["job_id"])
+        with processes_of(server) as started:
+            accepted = api.start(target["file_id"], ref["file_id"], key)
+            assert accepted["state"] in ("queued", "running")
+            status = api.settled(accepted["job_id"])
         assert status["state"] == "done"
-        # The worker leaves on its own: nobody has to kill it
-        assert worker.exitcode == 0
+        # One mix with one reference goes straight to the library: one process, and it leaves on its own
+        assert len(started) == 1 and started[0].exitcode == 0
         assert datetime.fromisoformat(status["expires_at"]) == datetime.fromtimestamp(clock.now + 600, UTC)
         [item] = status["items"]
         assert item["target_id"] == target["file_id"] and item["state"] == "done"
         assert not {"stage", "error"} & item.keys()
+        # One mix makes no archive
+        assert not {"zip", "error", "stage"} & status.keys()
         for kind, expected in master_directly(tmp_path / key, source, reference).items():
             response = client.get(item[kind])
             assert item[kind].startswith(f"{API}/jobs/{accepted['job_id']}/files/")
@@ -104,10 +105,16 @@ def test_worker_turns_an_unexpected_exception_into_a_crash_report(tmp_path: Path
     reference.write_bytes(wav_bytes(4, seed=5))
     blocked = tmp_path / "blocked"
     blocked.write_text("a file where the library needs a folder")
-    task = Task(str(target), str(reference), *(str(blocked / name) for name in OUTPUT_FILES.values()))
+    task = Task(
+        target=str(target),
+        reference=str(reference),
+        profile=None,
+        candidates=(),
+        **{kind: str(blocked / f"{kind}.wav") for kind in OUTPUTS},
+    )
     sent: list[tuple[str, Any]] = []
     sender = cast("PipeEnd", SimpleNamespace(send=sent.append, close=lambda: None))
-    _master(task, sender)
+    master(task, sender)
     mg.log()
     assert [message[0] for message in sent][-1] == "crash"
     assert "Traceback" in sent[-1][1]
