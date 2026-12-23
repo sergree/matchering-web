@@ -59,7 +59,7 @@ def test_the_same_key_returns_the_same_job_and_other_files_conflict(server: Serv
     conflict = server.client.post(f"{API}/jobs", headers=headers, json=swapped)
     assert (conflict.status_code, conflict.json()) == (
         409,
-        {"code": "idempotency_conflict", "message": "This key was already used for other files"},
+        {"code": "idempotency_conflict", "message": "This key was already used for a different request."},
     )
     assert len(server.jobs) == 1
     # Another session owns its own keys

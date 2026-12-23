@@ -4,11 +4,13 @@
 """Synthetic audio, a controllable clock, disk and workers, and the calls that every test needs."""
 
 import io
+import json
 import os
 import struct
 import tempfile
 import time
-from collections.abc import Generator, Sequence
+import zipfile
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager, suppress
 from multiprocessing.process import BaseProcess
 from pathlib import Path
@@ -32,6 +34,9 @@ KEYED = {**MARKER, "Idempotency-Key": "key"}
 FINAL = frozenset({"done", "partial", "failed", "cancelled"})
 OUTPUTS = ("wav16", "wav24", "preview_target", "preview_result")
 MASTERS = ("wav16", "wav24")
+DEFAULTS = {"eq_strength": 1.0, "dither": True, "float32": False}
+# What the server writes after the name of a mix, inside the ZIP and in a download header
+LABELS = {"wav16": "Matchering 16-bit", "wav24": "Matchering 24-bit", "wav32": "Matchering 32-bit float"}
 PLENTY = 1 << 40
 # A song, in Cyrillic: written as escapes so that this file stays ASCII
 SONG = "\u041f\u0435\u0441\u043d\u044f"
@@ -245,6 +250,95 @@ def die_reference(task, sender):
     sender.send(("reference", task.references[0]))
     os._exit(2)
 '''
+# Stand-ins for the process that measures one finished mix. They measure nothing: their numbers belong to no track.
+DETAILS_WORKER = '''"""Stand-ins for the process that measures one finished mix for its Details."""
+
+import os
+import shutil
+import time
+
+TEMPLATE = $PROFILE
+BEFORE = {"integrated_lufs": -18.4, "true_peak_db": -4.7}
+AFTER = {"integrated_lufs": -12.9, "true_peak_db": -0.3}
+
+
+LOST_MIX = "Traceback (most recent call last): the mix could not be read"
+LOST_MASTER = "Traceback (most recent call last): the master could not be read"
+
+
+def finish(task, sender):
+    outcome = {"before": BEFORE, "after": AFTER, "failures": {}}
+    if task.reference is not None:
+        shutil.copyfile(TEMPLATE, task.profile)
+        outcome["profile"] = True
+    sender.send(("measured", outcome))
+    sender.close()
+
+
+def begin(task):
+    root = os.path.dirname(os.path.dirname(task.target))
+    with open(os.path.join(root, "measuring.txt"), "a", encoding="utf-8") as log:
+        log.write(task.target + "\\n")
+
+
+def hold(task, sender):
+    """Say that it started, and stay until it is stopped."""
+    begin(task)
+    time.sleep(300)
+
+
+def die(task, sender):
+    begin(task)
+    os._exit(3)
+
+
+def crash(task, sender):
+    sender.send(("crash", "Traceback (most recent call last): the stand-in failed on purpose"))
+    sender.close()
+
+
+def no_loudness(task, sender):
+    """Measure neither half, make the profile all the same, and say why each half is missing."""
+    outcome = {"failures": {"before": LOST_MIX, "after": LOST_MASTER}}
+    if task.reference is not None:
+        shutil.copyfile(TEMPLATE, task.profile)
+        outcome["profile"] = True
+    sender.send(("measured", outcome))
+    sender.close()
+
+
+def no_before(task, sender):
+    """The mix cannot be read again; its master and the profile can."""
+    outcome = {"after": AFTER, "failures": {"before": LOST_MIX}}
+    if task.reference is not None:
+        shutil.copyfile(TEMPLATE, task.profile)
+        outcome["profile"] = True
+    sender.send(("measured", outcome))
+    sender.close()
+
+
+def no_after(task, sender):
+    """The master cannot be read; the mix and the profile can."""
+    outcome = {"before": BEFORE, "failures": {"after": LOST_MASTER}}
+    if task.reference is not None:
+        shutil.copyfile(TEMPLATE, task.profile)
+        outcome["profile"] = True
+    sender.send(("measured", outcome))
+    sender.close()
+
+
+def no_profile(task, sender):
+    outcome = {"before": BEFORE, "after": AFTER, "failures": {"profile": "Traceback (most recent call last): no profile"}}
+    sender.send(("measured", outcome))
+    sender.close()
+
+
+def false_profile(task, sender):
+    """Say that the profile was saved, and leave none of it."""
+    outcome = {"before": BEFORE, "after": AFTER, "profile": True}
+    sender.send(("measured", outcome))
+    sender.close()
+'''
 
 
 def render(signal: np.ndarray, subtype: str = "PCM_16", rate: int = RATE) -> bytes:
@@ -309,6 +403,147 @@ def profile_bytes() -> bytes:
         sf.write(source, signal_of(1, seed=9, channels=2), RATE, format="WAV", subtype="PCM_16")
         mg.analyze(source, config=mg.Config(temp_folder=folder)).save(target)
         return Path(target).read_bytes()
+
+
+def profile_bytes_of(
+    tracks: Sequence[bytes],
+    levels: list[float] | None = None,
+    frequencies: list[float] | None = None,
+    config: Any = None,
+) -> bytes:
+    """A real profile of the given tracks, made with the weights and the settings that the library keeps in it."""
+    with tempfile.TemporaryDirectory(prefix="mgw-profile-") as folder:
+        paths = []
+        for number, data in enumerate(tracks):
+            path = os.path.join(folder, f"reference-{number}.wav")
+            Path(path).write_bytes(data)
+            paths.append(path)
+        profile = mg.analyze(
+            paths,
+            config=config or mg.Config(temp_folder=folder),
+            reference_weights_levels=levels,
+            reference_weights_frequencies=frequencies,
+        )
+        target = os.path.join(folder, "shared.mgprofile")
+        profile.save(target)
+        return Path(target).read_bytes()
+
+
+def changed_profile(data: bytes, **fields: Any) -> bytes:
+    """The same profile with some of its values at the top replaced."""
+    return json.dumps({**json.loads(data), **fields}).encode()
+
+
+def widened_profile(data: bytes, count: int) -> bytes:
+    """A profile whose one reference is listed `count` times: as long as one the library made from that many tracks."""
+    document = json.loads(data)
+    document["references"] = document["references"] * count
+    return json.dumps(document).encode()
+
+
+def master_directly(
+    folder: Path, mix: bytes, right: bytes | list[bytes] | Path, settings: dict[str, Any] | None = None
+) -> tuple[dict[str, bytes], dict[str, Any]]:
+    """Master one mix by one plain call of the library, from audio references or from a profile file.
+
+    Return what it wrote, by the kind of the server, and the graph it reported.
+    """
+    chosen: dict[str, Any] = {**DEFAULTS, **(settings or {})}
+    strength: float = chosen["eq_strength"]
+    dither: bool = chosen["dither"]
+    float32: bool = chosen["float32"]
+    folder.mkdir()
+    (folder / "mix.wav").write_bytes(mix)
+    reference: Any
+    if isinstance(right, Path):
+        reference = right
+    else:
+        reference = []
+        for number, data in enumerate([right] if isinstance(right, bytes) else right):
+            (folder / f"reference-{number}.wav").write_bytes(data)
+            reference.append(folder / f"reference-{number}.wav")
+    results: list[mg.Result] = [
+        mg.pcm16(folder / "wav16.wav", dither=dither),
+        mg.pcm24(folder / "wav24.wav", dither=dither),
+    ]
+    if float32:
+        results.append(mg.Result(folder / "wav32.wav", "FLOAT", use_limiter=False, normalize=False))
+    report = mg.process(
+        folder / "mix.wav",
+        reference,
+        results,
+        config=mg.Config(temp_folder=str(folder), eq_strength=strength),
+        preview_target=mg.pcm16(folder / "preview_target.wav", dither=dither),
+        preview_result=mg.pcm16(folder / "preview_result.wav", dither=dither),
+    )
+    full = report.to_dict()
+    kinds = ("wav16", "wav24", "preview_target", "preview_result", *(("wav32",) if float32 else ()))
+    return {kind: (folder / f"{kind}.wav").read_bytes() for kind in kinds}, {
+        name: full[name] for name in ("eq", "limiter")
+    }
+
+
+def assert_same(sent: bytes, expected: bytes, kind: str) -> None:
+    """Two files hold the very same master. A float WAV is compared by its samples: its PEAK chunk notes the time."""
+    if kind != "wav32":
+        assert sent == expected
+        return
+    info, other = sf.info(io.BytesIO(sent)), sf.info(io.BytesIO(expected))
+    assert (info.samplerate, info.channels, info.frames, info.subtype) == (
+        other.samplerate,
+        other.channels,
+        other.frames,
+        other.subtype,
+    )
+    assert info.subtype == "FLOAT" and info.samplerate == RATE and info.channels == 2
+    assert np.array_equal(
+        sf.read(io.BytesIO(sent), always_2d=True)[0], sf.read(io.BytesIO(expected), always_2d=True)[0]
+    )
+
+
+def assert_download(response: Any, data: bytes, kind: str, media_type: str = "audio/wav") -> None:
+    """One file came whole, as the kind of file it is, and is the very file that the direct call wrote."""
+    assert response.status_code == 200
+    assert response.headers["content-type"] == media_type
+    assert response.headers["content-disposition"].startswith("attachment; filename=")
+    assert len(response.content) == int(response.headers["content-length"])
+    if media_type == "audio/wav":
+        assert_same(response.content, data, kind)
+    else:
+        assert response.content == data
+
+
+def assert_archive(
+    response: Any, offered: list[dict[str, bytes]], placed: list[tuple[int, str]], kinds: Sequence[str]
+) -> None:
+    """The ZIP holds the asked masters of every mix under numbered names, each with all the bytes of its link.
+
+    `offered` holds what the links of the same job gave for every finished mix, and `placed` pairs each of them
+    with its number in the request and the stem of its name.
+    """
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert response.headers["content-disposition"].startswith("attachment; filename=")
+    assert len(response.content) == int(response.headers["content-length"])
+    assert len(offered) == len(placed), "one download and one place for every finished mix"
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.testzip() is None
+        entries = archive.infolist()
+        assert [entry.filename for entry in entries] == [
+            f"{place:02d} - {stem} ({LABELS[kind]}).wav" for place, stem in placed for kind in kinds
+        ]
+        assert len({entry.filename for entry in entries}) == len(entries)
+        wanted = [files[kind] for files in offered for kind in kinds]
+        for entry, data in zip(entries, wanted, strict=True):
+            # The same bytes as the link to that file gives, whatever its encoding
+            assert archive.read(entry) == data, entry.filename
+            assert entry.compress_type == zipfile.ZIP_STORED
+
+
+def measuring(server: Server) -> list[str]:
+    """Targets that the standing-in measuring process has started on so far."""
+    log = server.data / "measuring.txt"
+    return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
 
 
 def stand_in(name: str) -> bytes:
@@ -397,9 +632,34 @@ class Api:
         assert response.status_code == 201, response.text
         return response.json()
 
-    def start(self, targets: Side, references: Side, key: str = "key") -> dict[str, Any]:
-        body = {"target_ids": _ids(targets), "reference_ids": _ids(references)}
-        response = self.client.post(f"{API}/jobs", headers={**MARKER, "Idempotency-Key": key}, json=body)
+    def request(
+        self,
+        targets: Side,
+        references: Side | None = None,
+        key: str = "key",
+        profile: One | None = None,
+        settings: dict[str, Any] | None = None,
+    ) -> Any:
+        """Send what starts a job, from reference tracks or from one uploaded profile, and leave the answer to the test."""
+        body: dict[str, Any] = {"target_ids": _ids(targets)}
+        if profile is None:
+            body["reference_ids"] = _ids(references or [])
+        else:
+            body["profile_id"] = _ids(profile)[0]
+        if settings is not None:
+            body["settings"] = settings
+        return self.client.post(f"{API}/jobs", headers={**MARKER, "Idempotency-Key": key}, json=body)
+
+    def start(
+        self,
+        targets: Side,
+        references: Side | None = None,
+        key: str = "key",
+        profile: One | None = None,
+        settings: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Start a job from reference tracks, or from one uploaded profile when `profile` is given."""
+        response = self.request(targets, references, key, profile, settings)
         assert response.status_code == 202, response.text
         return response.json()
 
@@ -412,6 +672,29 @@ class Api:
         response = self.client.post(f"{API}/jobs/{job_id}/cancel", headers=MARKER)
         assert response.status_code == 200, response.text
         return response.json()
+
+    def details(self, job_id: str, target_id: str) -> tuple[int, dict[str, Any]]:
+        """Ask for the Details of one mix; the code tells whether the answer waits or is final.
+
+        The code and the body have to agree in every answer: 200 exactly when the state of this mix is final.
+        """
+        response = self.client.post(f"{API}/jobs/{job_id}/items/{target_id}/details", headers=MARKER)
+        assert response.status_code in (202, 200), response.text
+        shown = response.json()
+        entry = next(item for item in shown["items"] if item["target_id"] == target_id)
+        final = entry["details"]["state"] in ("done", "failed")
+        assert (response.status_code == 200) == final, (response.status_code, entry)
+        return response.status_code, shown
+
+    def measured(self, job_id: str, index: int, timeout: float = 60.0) -> dict[str, Any]:
+        """Poll until the Details of one mix are over, well or not."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            details = self.status(job_id)["items"][index].get("details")
+            if details is not None and details["state"] in ("done", "failed"):
+                return details
+            time.sleep(0.005)
+        raise AssertionError(f"The Details of mix {index + 1} of job {job_id} never ended: {details}")
 
     def settled(self, job_id: str, timeout: float = 60.0) -> dict[str, Any]:
         """Poll until the job can no longer change."""
@@ -543,6 +826,16 @@ def starts(server: Server) -> list[str]:
     """Inputs of the jobs that the idle worker has started so far."""
     log = server.data / "started.txt"
     return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+def until(condition: Callable[[], object], timeout: float = 60.0) -> None:
+    """Wait for a state that another thread or process reports, so that no test depends on speed."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return
+        time.sleep(0.005)
+    raise AssertionError("The state never came")
 
 
 def gone(server: Server, path: str, timeout: float = 10.0) -> bool:

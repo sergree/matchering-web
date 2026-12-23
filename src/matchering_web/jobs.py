@@ -8,7 +8,7 @@ import multiprocessing
 import queue
 import threading
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from multiprocessing.connection import wait
@@ -20,18 +20,23 @@ import matchering as mg
 from .storage import (
     NO_SPACE,
     PROFILE_BYTES,
+    PROFILE_NAME,
     File,
     JobFolder,
     Output,
+    ProfileFile,
     Session,
     Stopped,
     Storage,
+    Track,
     master_bytes,
+    new_id,
     output_bytes,
     prepared_frames,
     whole,
+    whole_json,
 )
-from .worker import Analysis, Task, analyze, master
+from .worker import Analysis, Measurement, Task, analyze, master, measure
 
 if TYPE_CHECKING:
     from .worker import PipeEnd
@@ -43,8 +48,21 @@ STOP_TIMEOUT = 10.0
 # Time for a worker that has closed its pipe to leave on its own
 EXIT_TIMEOUT = 10.0
 INTERRUPTED = "Processing was interrupted. Try again."
+INTERRUPTED_DETAILS = "The measurements were interrupted."
+FAILED_DETAILS = "The measurements could not be completed."
 NO_ARCHIVE = "Could not create the ZIP archive. Download the WAV files individually."
 NO_ARCHIVE_DISK = "Not enough disk space for a ZIP archive. Download the WAV files individually."
+NO_GRAPH = "The EQ graph of this mix could not be saved."
+NO_PROFILE = "The reference profile could not be saved."
+NO_PROFILE_ROOM = "Not enough disk space on the server to save the reference profile."
+NO_BEFORE = "The loudness of the mix before mastering could not be measured."
+NO_AFTER = "The loudness of the master could not be measured."
+# What the server logs for a part that the measuring process could not deliver
+FAILED_DETAILS_PARTS = {
+    "profile": "the reference profile could not be saved",
+    "before": "the mix could not be measured",
+    "after": "the master could not be measured",
+}
 MASTERS = ("wav16", "wav24")
 
 
@@ -100,6 +118,18 @@ class Conflict(Exception):
     """An idempotency key that the session already used for a different request."""
 
 
+class Unknown(Exception):
+    """A mix that is not part of the job."""
+
+
+class NotReady(Exception):
+    """A mix of the job that has no master to look at."""
+
+
+class Gone(Exception):
+    """A job that ran out of time on the way from the route to the queue."""
+
+
 @dataclass(frozen=True)
 class Failure:
     """Why a mix or a whole job has no master, or why a job has no ZIP."""
@@ -109,11 +139,20 @@ class Failure:
     reference: File | None = None
 
 
+@dataclass(frozen=True)
+class Mastering:
+    """The settings that every mix of a job is mastered with."""
+
+    eq_strength: float = 1.0
+    dither: bool = True
+    float32: bool = False
+
+
 @dataclass(eq=False)
 class Item:
     """One mix of a job and what the server knows about its progress."""
 
-    target: File
+    target: Track
     files: dict[str, Output]
     state: State = State.QUEUED
     stage: Stage | None = None
@@ -121,6 +160,26 @@ class Item:
     reported: str | None = None
     code: int | None = None
     text: str | None = None
+    # Why the graph of this mix is missing, in the words of the worker
+    unreported: str | None = None
+    details: "Details | None" = None
+
+
+@dataclass(eq=False)
+class Details:
+    """The request to measure one finished mix, and how far it is."""
+
+    job: "Job"
+    item: Item
+    state: State = State.QUEUED
+    before: dict[str, float | None] | None = None
+    after: dict[str, float | None] | None = None
+    error: str | None = None
+    reported: str | None = None
+    code: int | None = None
+    text: str | None = None
+    # What the measuring process sent, before the server made sense of it
+    outcome: dict[str, object] | None = None
 
 
 @dataclass(eq=False)
@@ -130,17 +189,23 @@ class Job:
     job_id: str
     folder: JobFolder
     key: str
-    targets: list[File]
-    references: list[File]
+    targets: list[Track]
+    references: list[Track]
+    # The profile that the client sent instead of reference tracks
+    imported: ProfileFile | None
+    settings: Mastering
     items: list[Item]
+    # Whether the references are analyzed into one profile before the first mix
     shared: bool
     state: State = State.QUEUED
     stage: JobStage = JobStage.MASTERING
-    reference: File | None = None
+    reference: Track | None = None
     error: Failure | None = None
     # Why there is no ZIP. It is told to the client, but it never decides the state of the job.
     archive_error: Failure | None = None
     archive: Output | None = None
+    # The profile that the server gives out: the shared one, or the one that Details made
+    exported: Output | None = None
     reported: str | None = None
     code: int | None = None
     text: str | None = None
@@ -148,10 +213,13 @@ class Job:
     process: BaseProcess | None = None
 
     @property
-    def request(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    def request(self) -> tuple[tuple[str, ...], tuple[str, ...], str | None, Mastering]:
+        """What a retry has to repeat to be the same request: the files in their order, and the settings."""
         return (
             tuple(file.file_id for file in self.targets),
             tuple(file.file_id for file in self.references),
+            self.imported.file_id if self.imported is not None else None,
+            self.settings,
         )
 
 
@@ -170,13 +238,16 @@ class JobManager:
         link_base: str,
         worker: Callable[[Task, "PipeEnd"], None] = master,
         analyzer: Callable[[Analysis, "PipeEnd"], None] = analyze,
+        measurer: Callable[[Measurement, "PipeEnd"], None] = measure,
     ) -> None:
         self.worker = worker
         self.analyzer = analyzer
+        self.measurer = measurer
         self._storage = storage
         self._link_base = link_base
         self._lock = threading.Lock()
-        self._queue: queue.SimpleQueue[Job | None] = queue.SimpleQueue()
+        # Jobs and requests for Details wait here together, so one heavy process runs at a time
+        self._queue: queue.SimpleQueue[Job | Details | None] = queue.SimpleQueue()
         self._jobs: dict[str, Job] = {}
         self._keys: dict[tuple[str, str], str] = {}
         self._thread: threading.Thread | None = None
@@ -225,13 +296,23 @@ class JobManager:
         """The worker process of the step that runs now."""
         return self._process
 
-    def submit(self, session: Session, target_ids: Sequence[str], reference_ids: Sequence[str], key: str) -> Job | None:
+    def submit(
+        self,
+        session: Session,
+        target_ids: Sequence[str],
+        reference_ids: Sequence[str],
+        key: str,
+        profile_id: str | None = None,
+        settings: Mastering | None = None,
+    ) -> Job | None:
         """Add a job, or return the one that the session started earlier with the same key.
 
         Return None when a file is unknown or expired. Raise Conflict when the session used the
         key for another request. What the server cannot take raises Rejected, before anything is pinned.
         """
-        wanted = (tuple(target_ids), tuple(reference_ids))
+        # The defaults are put in now, so that a request without settings equals one that spells them out
+        mastering = settings if settings is not None else Mastering()
+        wanted = (tuple(target_ids), tuple(reference_ids), profile_id, mastering)
         with self._lock:
             known = self._keys.get((session.token, key))
             if known is not None:
@@ -242,26 +323,51 @@ class JobManager:
                     return job
                 # The storage period of that job is over, so its key is free again
                 del self._keys[(session.token, key)]
-            files = self._storage.admit(session, target_ids, reference_ids)
+            files = self._storage.admit(session, target_ids, reference_ids, profile_id, mastering.float32)
             if files is None:
                 return None
-            folder = self._storage.create_job(session, *files)
+            folder = self._storage.create_job(session, files)
             if folder is None:
                 return None
             job = Job(
                 job_id=folder.job_id,
                 folder=folder,
                 key=key,
-                targets=files[0],
-                references=files[1],
-                items=[Item(target, track) for target, track in zip(files[0], folder.tracks, strict=True)],
-                # One mix with one reference goes straight to the library, like a single pair
-                shared=len(files[0]) > 1 or len(files[1]) > 1,
+                targets=files.targets,
+                references=files.references,
+                imported=files.profile,
+                settings=mastering,
+                items=[Item(target, track) for target, track in zip(files.targets, folder.tracks, strict=True)],
+                # References of audio are analyzed into one profile before the first mix, unless it is a single pair.
+                # A profile that the client uploaded needs no analysis at all.
+                shared=bool(files.references) and not files.pair,
             )
             self._jobs[job.job_id] = job
             self._keys[(session.token, key)] = job.job_id
         self._queue.put(job)
         return job
+
+    def details(self, job: Job, target_id: str) -> tuple[dict[str, object], State]:
+        """Start the measurements of one finished mix, or tell how far they are.
+
+        Return the job the way the API shows it, and the state of the request. Both are taken under the same
+        lock as the queueing, so the code of the answer and its body always tell of one state of the request.
+        Raise Unknown for a mix that is not part of the job and NotReady for one without a master.
+        A request is made once per mix: whoever asks again, from a second tab or after a lost answer,
+        shares its state and its result.
+        """
+        with self._lock:
+            if not self._storage.ready(job.folder):
+                raise Gone(job.job_id)
+            item = next((item for item in job.items if item.target.file_id == target_id), None)
+            if item is None:
+                raise Unknown(target_id)
+            if item.state is not State.DONE:
+                raise NotReady(target_id)
+            if item.details is None:
+                item.details = Details(job, item)
+                self._queue.put(item.details)
+            return self._describe(job), item.details.state
 
     def cancel(self, job: Job) -> None:
         """Remove a queued job or stop a running one; whatever is finished stays as it is."""
@@ -296,38 +402,51 @@ class JobManager:
     def status(self, job: Job) -> dict[str, object]:
         """Describe a job the way the API returns it."""
         with self._lock:
-            state = job.state
-            items: list[dict[str, object]] = []
-            for item in job.items:
-                entry: dict[str, object] = {"target_id": item.target.file_id, "state": item.state}
-                if item.stage is not None and item.state is State.RUNNING:
-                    entry["stage"] = item.stage
-                if item.error is not None:
-                    entry["error"] = {"code": item.error.code, "message": item.error.message}
-                if item.state is State.DONE:
-                    for output in item.files.values():
-                        entry[output.kind] = f"{self._link_base}/{job.job_id}/files/{output.output_id}"
-                items.append(entry)
-            result: dict[str, object] = {"job_id": job.job_id, "state": state, "items": items}
-            if state in ACTIVE:
-                result["stage"] = job.stage
-                if job.stage is JobStage.ANALYZING:
-                    result["reference_count"] = len(job.references)
-                    if job.reference is not None:
-                        result["reference_index"] = job.references.index(job.reference) + 1
-                        result["reference_id"] = job.reference.file_id
-            # The reason why the job stopped comes first; a missing archive is only noted
-            failure = job.error or job.archive_error
-            if failure is not None:
-                error: dict[str, object] = {"code": failure.code, "message": failure.message}
-                if failure.reference is not None:
-                    error["reference_id"] = failure.reference.file_id
-                result["error"] = error
-            if job.archive is not None:
-                result["zip"] = f"{self._link_base}/{job.job_id}/files/{job.archive.output_id}"
-            if job.folder.retired:
-                result["expires_at"] = datetime.fromtimestamp(job.folder.expires_at, UTC)
-            return result
+            return self._describe(job)
+
+    def _describe(self, job: Job) -> dict[str, object]:
+        """Call with the lock held: describe a job the way the API returns it."""
+        state = job.state
+        items: list[dict[str, object]] = []
+        for item in job.items:
+            entry: dict[str, object] = {"target_id": item.target.file_id, "state": item.state}
+            if item.stage is not None and item.state is State.RUNNING:
+                entry["stage"] = item.stage
+            if item.error is not None:
+                entry["error"] = {"code": item.error.code, "message": item.error.message}
+            if item.state is State.DONE:
+                for output in item.files.values():
+                    entry[output.kind] = f"{self._link_base}/{job.job_id}/files/{output.output_id}"
+            if item.details is not None:
+                entry["details"] = _shown(item.details)
+            items.append(entry)
+        result: dict[str, object] = {
+            "job_id": job.job_id,
+            "state": state,
+            "settings": asdict(job.settings),
+            "items": items,
+        }
+        if state in ACTIVE:
+            result["stage"] = job.stage
+            if job.stage is JobStage.ANALYZING:
+                result["reference_count"] = len(job.references)
+                if job.reference is not None:
+                    result["reference_index"] = job.references.index(job.reference) + 1
+                    result["reference_id"] = job.reference.file_id
+        # The reason why the job stopped comes first; a missing archive is only noted
+        failure = job.error or job.archive_error
+        if failure is not None:
+            error: dict[str, object] = {"code": failure.code, "message": failure.message}
+            if failure.reference is not None:
+                error["reference_id"] = failure.reference.file_id
+            result["error"] = error
+        if job.archive is not None:
+            result["zip"] = f"{self._link_base}/{job.job_id}/files/{job.archive.output_id}"
+        if job.exported is not None:
+            result["profile"] = f"{self._link_base}/{job.job_id}/files/{job.exported.output_id}"
+        if job.folder.retired:
+            result["expires_at"] = datetime.fromtimestamp(job.folder.expires_at, UTC)
+        return result
 
     def sweep(self) -> None:
         """Remove expired files and forget the jobs that pointed to them."""
@@ -345,17 +464,27 @@ class JobManager:
     def _serve(self) -> None:
         while True:
             try:
-                job = self._queue.get(timeout=SWEEP_INTERVAL)
+                work = self._queue.get(timeout=SWEEP_INTERVAL)
             except queue.Empty:
                 self._clean()
                 continue
-            if job is None:
+            if work is None:
                 return
             try:
-                self._run(job)
+                if isinstance(work, Details):
+                    self._measure(work)
+                else:
+                    self._run(work)
             except Exception:
-                logger.exception("Job %s could not run", job.job_id)
-                self._abandon(job)
+                if isinstance(work, Details):
+                    # The mastering of that job is over: whatever broke here concerns its request and nothing else
+                    logger.exception(
+                        "Job %s: the measurements of mix %s could not run", work.job.job_id, work.item.target.file_id
+                    )
+                    self._fail(work)
+                else:
+                    logger.exception("Job %s could not run", work.job_id)
+                    self._abandon(work)
             # Also between jobs: a busy queue must not hold the cleanup for hours
             self._clean()
 
@@ -415,7 +544,7 @@ class JobManager:
         with self._lock:
             job.stage = JobStage.MASTERING
         for number, item in enumerate(job.items, start=1):
-            if self._stopped(job) or self._out_of_room(job, output_bytes(item.target.meta)):
+            if self._stopped(job) or self._out_of_room(job, output_bytes(item.target.meta, job.settings.float32)):
                 break
             self._master(job, item, number)
         self._pack(job)
@@ -428,8 +557,9 @@ class JobManager:
         frames = prepared_frames(item.target.meta)
         task = Task(
             target=item.target.path,
-            reference=job.references[0].path,
-            profile=job.folder.profile if job.shared else None,
+            reference=job.references[0].path if job.references else None,
+            # The profile of a job is the one the client uploaded, or the one shared by several references
+            profile=job.imported.path if job.imported is not None else (job.folder.profile if job.shared else None),
             # A profile keeps no samples, so a mix as long as a reference needs a closer look
             candidates=(
                 tuple(file.path for file in job.references if prepared_frames(file.meta) == frames)
@@ -440,6 +570,10 @@ class JobManager:
             wav24=files["wav24"].path,
             preview_target=files["preview_target"].path,
             preview_result=files["preview_result"].path,
+            wav32=files["wav32"].path if "wav32" in files else None,
+            report=files["report"].path,
+            eq_strength=job.settings.eq_strength,
+            dither=job.settings.dither,
         )
         receiver, process = self._start(self.worker, task, job)
         try:
@@ -451,11 +585,21 @@ class JobManager:
 
     def _settle(self, job: Job, item: Item, number: int, exitcode: int | None) -> None:
         """Turn the last message of a worker and its exit code into the state of its mix."""
+        leftover: list[str] = []
         with self._lock:
             job.process = self._process = None
+            graph = item.files.get("report")
+            if graph is not None and not whole_json(graph.path):
+                # The masters stand or fall on their own: a graph that is not whole only costs its link
+                del item.files["report"]
+                leftover.append(graph.path)
             if exitcode == 0 and item.reported == "done" and _complete(item):
                 # Listed before the state says done, so a link never comes ahead of its file
                 self._storage.publish(job.folder, item.files)
+                if job.exported is None and job.shared:
+                    # The first finished mix shows that the shared profile works
+                    job.exported = Output(new_id(), "profile", job.folder.profile, PROFILE_NAME)
+                    self._storage.publish(job.folder, {"profile": job.exported})
                 state, failure = State.DONE, None
             elif exitcode == 0 and item.reported == "error" and item.code is not None:
                 state, failure = State.FAILED, Failure(item.code, item.text or INTERRUPTED)
@@ -472,12 +616,15 @@ class JobManager:
                     job.error = job.error or failure
                     logger.error("Job %s stopped: the disk of the server is full", job.job_id)
             item.state, item.error = state, failure
-        if state is not State.DONE:
-            self._storage.discard(output.path for output in item.files.values())
+            if state is not State.DONE:
+                leftover.extend(output.path for output in item.files.values())
+        self._storage.discard(leftover)
         self._log(f"Job {job.job_id}, mix {number}", item, state, failure, exitcode)
+        if item.unreported is not None:
+            logger.error("Job %s, mix %d: the EQ graph could not be saved\n%s", job.job_id, number, item.unreported)
 
     def _pack(self, job: Job) -> None:
-        """Put both masters of every finished mix into one ZIP, for a job with several mixes.
+        """Put every master of every finished mix into one ZIP, for a job with several mixes.
 
         Whatever goes wrong here costs the archive and nothing else: the masters stay where they are.
         """
@@ -487,13 +634,16 @@ class JobManager:
                 return
             job.stage = JobStage.PACKAGING
         width = max(2, len(str(len(job.items))))
+        float32 = job.settings.float32
+        kinds = (*MASTERS, "wav32") if float32 else MASTERS
         entries = [
             (f"{number:0{width}d} - {item.files[kind].filename}", item.files[kind].path)
             for number, item in done
-            for kind in MASTERS
+            for kind in kinds
         ]
-        if self._storage.lacks_room(sum(master_bytes(item.target.meta) for _, item in done)):
-            self._no_archive(job, Failure(None, NO_ARCHIVE_DISK))
+        no_room = self._no_room(sum(master_bytes(item.target.meta, float32) for _, item in done))
+        if no_room is not False:
+            self._no_archive(job, Failure(None, NO_ARCHIVE_DISK if no_room else NO_ARCHIVE))
             return
         try:
             # A cancel by the client came before this point; only the server closing stops the archive now
@@ -502,7 +652,7 @@ class JobManager:
             return
         except OSError:
             logger.exception("Job %s: the ZIP archive could not be written", job.job_id)
-            self._no_archive(job, Failure(None, NO_ARCHIVE_DISK if self._storage.lacks_room(0) else NO_ARCHIVE))
+            self._no_archive(job, Failure(None, NO_ARCHIVE_DISK if self._no_room(0) else NO_ARCHIVE))
             return
         with self._lock:
             job.archive = archive
@@ -534,16 +684,130 @@ class JobManager:
         if wipe:
             self._storage.wipe(job.folder)
 
+    def _measure(self, request: Details) -> None:
+        """Measure one finished mix in a process of its own. The job it belongs to stays as it is.
+
+        Whatever goes wrong here ends the request and nothing else. The mastering of that job is over, so
+        nothing of it is changed, whatever the server learns about the disk on the way.
+        """
+        job, item = request.job, request.item
+        what = f"Job {job.job_id}, mix {item.target.file_id}"
+        task = Measurement(item.target.path, item.files["wav24"].path)
+        with self._lock:
+            if self._closing or item.details is not request or not self._storage.ready(job.folder):
+                # The job ran out of time while its request waited in the queue
+                return
+            request.state = State.RUNNING
+            if job.exported is None and not job.shared and job.references:
+                # Only a single pair from audio has no profile yet
+                task = replace(task, reference=job.references[0].path, profile=job.folder.profile)
+        # False when the profile was tried, True when the disk is full, None when that could not be found out
+        no_room: bool | None = False
+        if task.reference is not None:
+            no_room = self._no_room(PROFILE_BYTES)
+            if no_room is not False:
+                # The loudness does not depend on the profile, so it is measured all the same
+                task = replace(task, reference=None, profile=None)
+        try:
+            receiver, process = self._start(self.measurer, task, job)
+            try:
+                self._listen(receiver, process, lambda: self._feed(request, receiver))
+            finally:
+                receiver.close()
+            process.join()
+        except Exception:
+            logger.exception("%s: the measurements could not run", what)
+            self._stop_process(job)
+            self._settle_details(request, no_room, None)
+            return
+        self._settle_details(request, no_room, process.exitcode)
+
+    def _no_room(self, needed: int) -> bool | None:
+        """Check room for an optional output. Return None if the disk query failed."""
+        try:
+            return self._storage.lacks_room(needed)
+        except OSError:
+            logger.exception("The free space of the disk could not be read")
+            return None
+
+    def _settle_details(self, request: Details, no_room: bool | None, exitcode: int | None) -> None:
+        """Turn what the measuring process left into the state of its request. The job is not touched."""
+        job, item = request.job, request.item
+        what = f"Job {job.job_id}, mix {item.target.file_id}"
+        heard = exitcode == 0 and request.reported == "measured" and request.outcome is not None
+        outcome: dict[str, object] = request.outcome if heard else {}
+        problems: list[str] = []
+        with self._lock:
+            job.process = self._process = None
+            if not heard:
+                # Nothing more can be expected of a process that said nothing
+                problems.append(INTERRUPTED_DETAILS)
+            if "report" not in item.files:
+                problems.append(NO_GRAPH)
+            if heard:
+                # Each half stands on its own: the master can be measured when the mix cannot be read again
+                request.before, request.after = _loudness(outcome.get("before")), _loudness(outcome.get("after"))
+                if request.before is None:
+                    problems.append(NO_BEFORE)
+                if request.after is None:
+                    problems.append(NO_AFTER)
+                if job.exported is None and not job.shared and job.references:
+                    problems += self._export_profile(job, outcome, no_room)
+            request.state = State.FAILED if problems else State.DONE
+            request.error = " ".join(problems) or None
+        if not heard:
+            if request.reported == "crash":
+                logger.error("%s: the measuring process raised an exception\n%s", what, request.text)
+            else:
+                logger.error("%s: the measuring process ended without a result, exit code %s", what, exitcode)
+        failures = outcome.get("failures")
+        if isinstance(failures, dict):
+            for name, lost in FAILED_DETAILS_PARTS.items():
+                trouble = failures.get(name)
+                if isinstance(trouble, str):
+                    logger.error("%s: %s\n%s", what, lost, trouble)
+
+    def _export_profile(self, job: Job, outcome: dict[str, object], no_room: bool | None) -> list[str]:
+        """Call with the lock held: link the profile that Details made for a single pair, or say why there is none.
+
+        A disk that could not be asked is not called full. Whatever fails here costs the link and nothing else.
+        """
+        if no_room is not False:
+            return [NO_PROFILE_ROOM if no_room else NO_PROFILE]
+        if outcome.get("profile") is not True or not _loads(job.folder.profile):
+            return [NO_PROFILE_ROOM if self._no_room(0) else NO_PROFILE]
+        try:
+            exported = Output(new_id(), "profile", job.folder.profile, PROFILE_NAME)
+            # Listed before the job shows the link, so a link never comes ahead of its file
+            self._storage.publish(job.folder, {"profile": exported})
+        except OSError:
+            logger.exception("Job %s: the reference profile could not be linked", job.job_id)
+            return [NO_PROFILE]
+        job.exported = exported
+        return []
+
+    def _fail(self, request: Details) -> None:
+        """End a request after an error on the server side. The mastering of its job is over and is not touched."""
+        self._stop_process(request.job)
+        with self._lock:
+            request.state = State.FAILED
+            request.error = request.error or FAILED_DETAILS
+
     def _abandon(self, job: Job) -> None:
         """End a job after an error on the server side."""
+        self._stop_process(job)
+        with self._lock:
+            if not job.cancel_requested:
+                job.error = job.error or Failure(None, INTERRUPTED)
+
+    def _stop_process(self, job: Job) -> None:
+        """Terminate the process of the step that runs for a job, if there is one, and forget it."""
         process = job.process
         _terminate(process)
         if process is not None and process.pid is not None:
             process.join(STOP_TIMEOUT)
         with self._lock:
             job.process = self._process = None
-            if not job.cancel_requested:
-                job.error = job.error or Failure(None, INTERRUPTED)
 
     def _finish(self, job: Job, state: State) -> bool:
         """Call with the lock held: settle the period and the inputs before the state is visible.
@@ -551,12 +815,17 @@ class JobManager:
         Return whether the folder should be wiped. A job is finished only once.
         """
         # A job that was cut short keeps every mix that made it, whatever its final state is
-        keep = any(item.state is State.DONE for item in job.items)
-        wipe = self._storage.retire(job.folder, keep=keep)
+        finished = [item.target for item in job.items if item.state is State.DONE]
+        keep = bool(finished)
+        # Details can only be asked for a mix that finished, and only a single pair still needs its reference
+        wanted = [*finished, *(job.references if keep and not job.shared else [])]
+        wipe = self._storage.retire(job.folder, keep=keep, wanted=wanted)
         job.state = state
         return wipe
 
-    def _start(self, run: Callable[..., None], task: Task | Analysis, job: Job) -> tuple["PipeEnd", BaseProcess]:
+    def _start(
+        self, run: Callable[..., None], task: Task | Analysis | Measurement, job: Job
+    ) -> tuple["PipeEnd", BaseProcess]:
         """Start the temporary process of one step and return the end of its pipe that the server reads.
 
         A stop that came while the process was starting, before it had a PID, is carried out here, for the
@@ -577,7 +846,9 @@ class JobManager:
             raise
         sender.close()
         with self._lock:
-            stopping = job.cancel_requested or self._closing
+            # A cancel stops the mastering of a job. The Details of a mix that is finished are not mastering,
+            # so they go on after a cancel; only the server closing stops them.
+            stopping = self._closing or (job.cancel_requested and not isinstance(task, Measurement))
         if stopping:
             _terminate(process)
             process.join(STOP_TIMEOUT)
@@ -608,7 +879,7 @@ class JobManager:
         while _pending(receiver) and feed():
             pass
 
-    def _feed(self, owner: Job | Item, receiver: "PipeEnd") -> bool:
+    def _feed(self, owner: Job | Item | Details, receiver: "PipeEnd") -> bool:
         """Handle the next worker message; return False when the worker closed its end."""
         try:
             kind, value = receiver.recv()
@@ -622,6 +893,10 @@ class JobManager:
             elif kind == "stage":
                 if code in STAGES and isinstance(owner, Item):
                     owner.stage = STAGES[code]
+            elif kind == "measured" and isinstance(owner, Details):
+                owner.outcome, owner.reported = value, kind
+            elif kind == "nograph" and isinstance(owner, Item):
+                owner.unreported = value
             else:
                 owner.reported, owner.code, owner.text = kind, code, text
         return True
@@ -658,7 +933,22 @@ class JobManager:
 
 
 def _complete(item: Item) -> bool:
-    return all(whole(output.path) for output in item.files.values())
+    # The graph had its own check as JSON; the RIFF header is for the WAVs
+    return all(whole(output.path) for output in item.files.values() if output.kind != "report")
+
+
+def _shown(details: Details) -> dict[str, object]:
+    """The request for Details the way the API returns it: what there is, and nothing else."""
+    shown: dict[str, object] = {"state": details.state}
+    for name in ("before", "after", "error"):
+        value: object = getattr(details, name)
+        if value is not None:
+            shown[name] = value
+    return shown
+
+
+def _loudness(value: object) -> dict[str, float | None] | None:
+    return value if isinstance(value, dict) else None
 
 
 def _loads(profile: str) -> bool:

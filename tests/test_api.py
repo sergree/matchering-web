@@ -8,7 +8,7 @@ import struct
 import pytest
 from fastapi.testclient import TestClient
 
-from matchering_web.app import API, COOKIE, JobStatus
+from matchering_web.app import API, COOKIE, JobRequest, JobStatus
 from matchering_web.settings import LONGEST_TRACK_SEC, MB, Settings
 
 from .helpers import (
@@ -74,6 +74,9 @@ INVALID_JOBS = [
     {"target_ids": "t", "reference_ids": ["r"]},
     {"target_ids": [1], "reference_ids": ["r"]},
     {"target_ids": ["t"], "reference_ids": ["r"], "profile_id": "p"},
+    # A field nobody knows is not ignored, whoever sends it
+    {"target_ids": ["t"], "reference_ids": ["r"], "loudness": True},
+    {"target_ids": ["t"], "reference_ids": ["r"], "profile_id": None},
     {},
 ]
 OPERATIONS = {
@@ -82,6 +85,7 @@ OPERATIONS = {
     ("post", "/api/v1/jobs"),
     ("get", "/api/v1/jobs/{job_id}"),
     ("get", "/api/v1/jobs/{job_id}/files/{output_id}"),
+    ("post", "/api/v1/jobs/{job_id}/items/{target_id}/details"),
     ("post", "/api/v1/jobs/{job_id}/cancel"),
 }
 
@@ -289,7 +293,7 @@ def test_openapi_describes_the_api_and_there_are_no_help_pages(server: Server) -
     # An interrupted job reports no code, a library error does: the schema must allow both
     assert models["ItemError"]["required"] == ["message"]
     assert models["JobError"]["required"] == ["message"]
-    assert set(models["JobStatus"]["required"]) == {"job_id", "state", "items"}
+    assert set(models["JobStatus"]["required"]) == {"job_id", "state", "settings", "items"}
     assert set(models["JobStatus"]["properties"]) == {
         "job_id",
         "state",
@@ -298,25 +302,75 @@ def test_openapi_describes_the_api_and_there_are_no_help_pages(server: Server) -
         "reference_index",
         "reference_id",
         "items",
+        "settings",
         "error",
         "zip",
+        "profile",
         "expires_at",
     }
     assert set(models["JobStage"]["enum"]) == {"analyzing", "mastering", "packaging"}
     assert "partial" in models["State"]["enum"]
     assert {"wav16", "wav24", "preview_target", "preview_result"} <= set(models["Item"]["properties"])
+    assert {"wav32", "report", "details"} <= set(models["Item"]["properties"])
+    assert set(models["TrackDetails"]["properties"]) == {"state", "before", "after", "error"}
     request = models["JobRequest"]["properties"]
     assert request["target_ids"]["minItems"] == 1 and request["reference_ids"]["minItems"] == 1
+    # What may be left out is absent in the schema: no default of null that a client would send back
+    for name in ("reference_ids", "profile_id", "settings"):
+        assert "default" not in request[name] and {"type": "null"} not in request[name].get("anyOf", [])
+        # A title is there as text or not at all: a null in the schema is no title
+        assert "title" not in request[name] or isinstance(request[name]["title"], str)
     assert models["JobRequest"]["additionalProperties"] is False
-    # A WAV and a ZIP leave through the same route
+    # The schema itself says that the right side is one of the two, and that a list names each file once
+    assert models["JobRequest"]["oneOf"] == [{"required": ["reference_ids"]}, {"required": ["profile_id"]}]
+    assert request["target_ids"]["uniqueItems"] is True and request["reference_ids"]["uniqueItems"] is True
+    # Both kinds of the right side are shown, and every example is a whole request that the server takes
+    sides = set()
+    for example in models["JobRequest"]["examples"]:
+        taken = JobRequest.model_validate(example)
+        sides.add("profile_id" if taken.profile_id is not None else "reference_ids")
+    assert sides == {"reference_ids", "profile_id"}
+    settings = models["JobSettings"]
+    assert (
+        set(settings["properties"]) == {"eq_strength", "dither", "float32"}
+        and settings["additionalProperties"] is False
+    )
+    assert [settings["properties"][name]["default"] for name in ("eq_strength", "dither", "float32")] == [
+        1.0,
+        True,
+        False,
+    ]
+    assert (settings["properties"]["eq_strength"]["minimum"], settings["properties"]["eq_strength"]["maximum"]) == (
+        0,
+        1,
+    )
+    # A WAV, a ZIP, a report, and a profile leave through the same route; JSON comes as an object
     files = paths["/api/v1/jobs/{job_id}/files/{output_id}"]["get"]["responses"]["200"]["content"]
-    assert set(files) == {"audio/wav", "application/zip"}
+    assert set(files) == {"audio/wav", "application/zip", "application/json"}
+    assert files["application/json"]["schema"]["type"] == "object"
     # The schema shows a job on its way as well as after it ended, and every example is a real answer
     for path, method in (("/api/v1/jobs/{job_id}", "get"), ("/api/v1/jobs/{job_id}/cancel", "post")):
         shown = paths[path][method]["responses"]["200"]["content"]["application/json"]
         assert "schema" in shown and {"analyzing", "mastering", "partial", "reference failed"} <= set(shown["examples"])
         for example in shown["examples"].values():
             JobStatus.model_validate(example["value"])
+    # Details answers with the same job: while the request waits, and after it was handled
+    details = paths["/api/v1/jobs/{job_id}/items/{target_id}/details"]["post"]["responses"]
+    assert {"202", "200", "403", "404", "409"} <= set(details)
+    for code in ("202", "200"):
+        shown = details[code]["content"]["application/json"]
+        assert shown["schema"] == {"$ref": "#/components/schemas/JobStatus"}
+        for example in shown["examples"].values():
+            status = JobStatus.model_validate(example["value"])
+            # A finished job says until when its results can be fetched
+            assert status.expires_at is not None
+    # A finished album shows its archive, and a pair that lost only its graph keeps the link to its profile
+    queued = details["202"]["content"]["application/json"]["examples"]["queued"]["value"]
+    failed = details["200"]["content"]["application/json"]["examples"]["failed"]["value"]
+    assert len(queued["items"]) == 2 and "zip" in queued
+    assert "report" not in failed["items"][0] and "profile" in failed
+    upload = paths["/api/v1/files"]["post"]["responses"]["201"]["content"]["application/json"]["schema"]
+    assert {part["$ref"].rsplit("/", 1)[-1] for part in upload["anyOf"]} == {"FileInfo", "ProfileInfo"}
     assert "using reference tracks" in schema["info"]["summary"]
     assert server.client.get("/docs").status_code == 404 and server.client.get("/redoc").status_code == 404
 
@@ -356,6 +410,13 @@ def test_the_descriptions_of_the_schema_say_what_a_client_must_know(server: Serv
     # The link to the archive is not promised for every job that ended
     zip_link = server.client.get("/openapi.json").json()["components"]["schemas"]["JobStatus"]["properties"]["zip"]
     assert "after the server successfully creates the archive" in zip_link["description"]
+    # What a client must know before it sends a profile, a setting, or a request for Details
+    upload = paths["/api/v1/files"]["post"]["description"]
+    assert "with the extension `.mgprofile`" in upload and "4107" in upload and "4108" in upload
+    assert "reference_ids" in start and "profile_id" in start and "settings" in start
+    details = paths[f"{API}/jobs/{{job_id}}/items/{{target_id}}/details"]["post"]["description"]
+    assert "without a body" in details and "Nothing is mastered again" in details
+    assert "returns the same request" in details
 
 
 def test_the_same_file_id_twice_is_refused_with_a_plain_sentence(server: Server) -> None:

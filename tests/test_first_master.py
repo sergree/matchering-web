@@ -110,7 +110,10 @@ def test_worker_turns_an_unexpected_exception_into_a_crash_report(tmp_path: Path
         reference=str(reference),
         profile=None,
         candidates=(),
-        **{kind: str(blocked / f"{kind}.wav") for kind in OUTPUTS},
+        wav16=str(blocked / "wav16.wav"),
+        wav24=str(blocked / "wav24.wav"),
+        preview_target=str(blocked / "preview_target.wav"),
+        preview_result=str(blocked / "preview_result.wav"),
     )
     sent: list[tuple[str, Any]] = []
     sender = cast("PipeEnd", SimpleNamespace(send=sent.append, close=lambda: None))

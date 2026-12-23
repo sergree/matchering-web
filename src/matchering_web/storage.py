@@ -4,6 +4,7 @@
 """Sessions, uploaded files, job folders, and how long each of them stays."""
 
 import errno
+import json
 import logging
 import os
 import secrets
@@ -15,9 +16,10 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import BinaryIO
 
+import matchering as mg
 import soundfile as sf
 
-from .settings import INTERNAL_RATE, MB, PREVIEW_FRAMES, Settings
+from .settings import FFT_SIZE, INTERNAL_RATE, MB, PREVIEW_FRAMES, Settings
 
 logger = logging.getLogger(__name__)
 
@@ -25,18 +27,27 @@ ID_BYTES = 32
 CHUNK = 1024 * 1024
 # The library decodes every input to float64, so each channel frame takes eight bytes
 DECODED_FRAME_BYTES = 8
-# Headers and chunks around the audio of a WAV, and what one analyzed reference takes as JSON
+# Headers and chunks around the audio of a WAV
 WAV_HEADER = 4096
+# The room that the server asks for one analyzed reference in a profile; the library writes about a tenth of it
 PROFILE_BYTES = 1024 * 1024
+# What one saved EQ graph takes as JSON
+REPORT_BYTES = 256 * 1024
 # Sizes that a writer leaves open, and the most chunks a WAV header may make the server walk
 OPEN_SIZES = frozenset({0, 0xFFFFFFFF})
 MAX_CHUNKS = 4096
 FULL_DISK = frozenset({errno.ENOSPC, errno.EDQUOT})
+PROFILE_SUFFIX = ".mgprofile"
+PROFILE_FORMAT = "MGPROFILE"
 PROFILE_FILE = "profile.mgprofile"
+PROFILE_NAME = "Matchering references.mgprofile"
+REPORT_FILE = "eq-and-limiter.json"
 ARCHIVE_FILE = "masters.zip"
 ARCHIVE_NAME = "Matchering masters.zip"
 DISK_FULL = "Not enough disk space on the server. Free up some space and upload the file again."
 NO_SPACE = "Not enough disk space on the server. Free up some space and try again."
+AUDIO_EXPECTED = "This file is a profile, not a track. Send it as profile_id."
+PROFILE_EXPECTED = "This file is a track, not a profile. Send it in reference_ids."
 # Characters that no desktop accepts in a file name
 BAD_NAME_CHARS = frozenset('\\/:*?"<>|')
 
@@ -46,11 +57,16 @@ OUTPUT_FILES = {
     "preview_target": "preview-target.wav",
     "preview_result": "preview-result.wav",
 }
+# Only a job that asked for a float master has the fifth WAV; the graph is written after the masters
+FLOAT_FILE = {"wav32": "master-32.wav"}
+GRAPH_FILE = {"report": REPORT_FILE}
 DOWNLOAD_NAMES = {
     "wav16": "{} (Matchering 16-bit).wav",
     "wav24": "{} (Matchering 24-bit).wav",
+    "wav32": "{} (Matchering 32-bit float).wav",
     "preview_target": "{} preview (original).wav",
     "preview_result": "{} preview (mastered).wav",
+    "report": "{} (Matchering report).json",
 }
 # Most desktops allow 255 bytes for a file name. The longest place in the ZIP and the longest suffix take the rest.
 STEM_BYTES = 255 - len("9999 - ") - max(len(name.encode()) - 2 for name in DOWNLOAD_NAMES.values())
@@ -82,21 +98,44 @@ class TrackInfo:
     duration: float
 
 
+@dataclass(frozen=True)
+class ProfileInfo:
+    """What an uploaded profile says about itself."""
+
+    sample_rate: int
+    fft_size: int
+    reference_count: int
+
+
 @dataclass(eq=False)
 class File:
-    """One uploaded track."""
+    """One uploaded file that waits for a job: a track or a profile."""
 
     file_id: str
     path: str
     size: int
     name: str
-    meta: TrackInfo
     expires_at: float
-    pins: int = 0
+    # Jobs that cannot let the file go yet: those that run, and those whose results can still be measured
+    pins: int = field(init=False, default=0)
+
+
+@dataclass(eq=False)
+class Track(File):
+    """An uploaded audio track."""
+
+    meta: TrackInfo
 
     @property
     def decoded_bytes(self) -> int:
         return self.meta.frames * self.meta.channels * DECODED_FRAME_BYTES
+
+
+@dataclass(eq=False)
+class ProfileFile(File):
+    """An uploaded profile that the library could read."""
+
+    info: ProfileInfo
 
 
 @dataclass(eq=False)
@@ -119,6 +158,26 @@ class Output:
     filename: str
 
 
+@dataclass(frozen=True)
+class Admitted:
+    """The files of a job that passed every check, before anything is pinned."""
+
+    targets: list[Track]
+    references: list[Track]
+    # The right side of the job when the client sent a profile instead of reference tracks
+    profile: ProfileFile | None
+    float32: bool
+
+    @property
+    def pair(self) -> bool:
+        """Tell whether the job is one mix with one reference track, which needs no profile while it runs."""
+        return len(self.targets) == 1 and len(self.references) == 1
+
+    def files(self) -> list[File]:
+        """Every input of the job, which all count against its limits."""
+        return [*self.targets, *self.references, *([self.profile] if self.profile is not None else [])]
+
+
 @dataclass(eq=False)
 class JobFolder:
     """The working folder of one job, its inputs, and what may be downloaded from it."""
@@ -127,6 +186,8 @@ class JobFolder:
     session: Session
     path: str
     inputs: list[File]
+    # Inputs that Details may still need once the job is over
+    kept: list[File]
     tracks: list[dict[str, Output]]
     profile: str
     archive: str
@@ -135,15 +196,15 @@ class JobFolder:
     expires_at: float = 0.0
 
 
-def master_bytes(meta: TrackInfo) -> int:
-    """Space that the 16-bit and the 24-bit master of one mix take."""
-    return 2 * WAV_HEADER + prepared_frames(meta) * 10
+def master_bytes(meta: TrackInfo, float32: bool = False) -> int:
+    """Space that the masters of one mix take: the 16-bit and the 24-bit one, and the float one when it was asked for."""
+    return (3 if float32 else 2) * WAV_HEADER + prepared_frames(meta) * (18 if float32 else 10)
 
 
-def output_bytes(meta: TrackInfo) -> int:
-    """Space that both masters and both previews of one mix take."""
+def output_bytes(meta: TrackInfo, float32: bool = False) -> int:
+    """Space that both masters, the float master when it was asked for, both previews, and the graph of one mix take."""
     frames = prepared_frames(meta)
-    return master_bytes(meta) + 2 * (WAV_HEADER + min(frames, PREVIEW_FRAMES) * 4)
+    return master_bytes(meta, float32) + 2 * (WAV_HEADER + min(frames, PREVIEW_FRAMES) * 4) + REPORT_BYTES
 
 
 def prepared_frames(meta: TrackInfo) -> int:
@@ -206,14 +267,18 @@ class Storage:
         return self.free(self._jobs_dir) < needed + self._settings.disk_reserve_bytes
 
     def add_file(self, session: Session, source: BinaryIO, name: str | None) -> File | None:
-        """Copy an upload to disk, check its header, and keep it for the session."""
+        """Copy an upload to disk, check a track by its header and a profile by its content, and keep it."""
         file_id = new_id()
         final = os.path.join(self._files_dir, file_id)
         partial = final + ".part"
+        # A profile is read into memory whole before a job may use it, so it never gets near the limit of a track
+        limit = self._settings.max_profile_bytes if _is_profile(name) else None
         size = 0
         try:
             with open(partial, "wb") as target:
                 while chunk := source.read(CHUNK):
+                    if limit is not None and size + len(chunk) > limit:
+                        raise Rejected("file_too_large", f"The profile exceeds {shown(limit)}.", 413)
                     if not self._claim(len(chunk)):
                         raise Rejected("not_enough_space", DISK_FULL, 507)
                     try:
@@ -222,7 +287,9 @@ class Storage:
                         # The piece is on the disk now, or lost: it is no longer only claimed
                         self._unclaim(len(chunk))
                     size += len(chunk)
-            meta = self._inspect(partial)
+            checked: TrackInfo | ProfileInfo = (
+                self._read_profile(partial) if limit is not None else self._inspect(partial)
+            )
             os.replace(partial, final)
         except OSError as error:
             self._forget(partial)
@@ -234,7 +301,13 @@ class Storage:
             self._forget(partial)
             raise
         now = self.clock()
-        file = File(file_id, final, size, _display_name(name), meta, now + self._settings.ttl_sec)
+        expires_at = now + self._settings.ttl_sec
+        display = _display_name(name)
+        file = (
+            ProfileFile(file_id, final, size, display, expires_at, checked)
+            if isinstance(checked, ProfileInfo)
+            else Track(file_id, final, size, display, expires_at, checked)
+        )
         with self._lock:
             known = self._sessions.get(session.token) is session and self._alive(session, now)
             if known:
@@ -263,41 +336,56 @@ class Storage:
             self._claimed -= size
 
     def admit(
-        self, session: Session, target_ids: Sequence[str], reference_ids: Sequence[str]
-    ) -> list[list[File]] | None:
-        """Check a whole job before anything is pinned: return its two lists of files, or None.
+        self,
+        session: Session,
+        target_ids: Sequence[str],
+        reference_ids: Sequence[str],
+        profile_id: str | None,
+        float32: bool,
+    ) -> Admitted | None:
+        """Check a whole job before anything is pinned: return its files, or None.
 
-        None means that a file is unknown or expired. Raise Rejected for what the server cannot take.
+        None means that a file is unknown or expired. Raise Rejected for a file in the wrong place,
+        and for what the server cannot take.
         """
         limits = self._settings
-        if len(target_ids) + len(reference_ids) > limits.max_files:
+        if len(target_ids) + len(reference_ids) + (profile_id is not None) > limits.max_files:
             raise Rejected(
                 "too_many_files",
                 f"A job can include up to {limits.max_files} files, counting both mixes and references.",
             )
-        taken: list[list[File]] = []
+        found: list[list[File]] = []
         with self._lock:
             now = self.clock()
             for ids in (target_ids, reference_ids):
-                files: list[File] = []
-                taken.append(files)
+                group: list[File] = []
+                found.append(group)
                 for file_id in ids:
                     file = session.files.get(file_id)
                     if file is None or now >= file.expires_at:
                         return None
-                    files.append(file)
-        files = [file for group in taken for file in group]
+                    group.append(file)
+            profile = session.files.get(profile_id) if profile_id is not None else None
+            if profile_id is not None and (profile is None or now >= profile.expires_at):
+                return None
+        # Every file exists, but one may sit on the wrong side: a profile among the tracks, or a track as the profile
+        tracks = _only_tracks(*found)
+        targets, references = tracks[: len(target_ids)], tracks[len(target_ids) :]
+        if profile is not None and not isinstance(profile, ProfileFile):
+            raise Rejected("profile_expected", PROFILE_EXPECTED)
+        imported = profile if isinstance(profile, ProfileFile) else None
+        files: list[File] = [*tracks, *([imported] if imported is not None else [])]
         if sum(file.size for file in files) > limits.max_total_bytes:
             raise Rejected("album_too_large", f"The combined file size exceeds {limits.max_total_bytes // MB} MiB.")
-        if sum(file.decoded_bytes for file in files) > limits.max_total_decoded_bytes:
+        if sum(track.decoded_bytes for track in tracks) > limits.max_total_decoded_bytes:
             raise Rejected(
                 "decoded_too_large",
                 f"The decoded audio exceeds {limits.max_total_decoded_bytes // MB} MiB in total.",
             )
-        # The shared profile, the files of every mix, and a ZIP with both masters of every mix
-        needed = len(taken[1]) * PROFILE_BYTES + sum(output_bytes(file.meta) for file in taken[0])
-        if len(taken[0]) > 1:
-            needed += sum(master_bytes(file.meta) for file in taken[0])
+        # The profile of the references, the files and the graph of every mix, and a ZIP with every master
+        needed = len(references) * PROFILE_BYTES + sum(output_bytes(track.meta, float32) for track in targets)
+        if len(targets) > 1:
+            needed += sum(master_bytes(track.meta, float32) for track in targets)
         if self.lacks_room(needed):
             # The reserve is included: who frees exactly this much has enough the next time
             wanted = needed + limits.disk_reserve_bytes
@@ -307,17 +395,20 @@ class Storage:
                 "reserve included. Free up some space and try again.",
                 507,
             )
-        return taken
+        return Admitted(targets, references, imported, float32)
 
-    def create_job(self, session: Session, targets: Sequence[File], references: Sequence[File]) -> JobFolder | None:
+    def create_job(self, session: Session, files: Admitted) -> JobFolder | None:
         """Make an empty job folder and protect its inputs until the job ends."""
         job_id = new_id()
         folder = os.path.join(self._jobs_dir, job_id)
+        inputs = files.files()
+        # Every track may be needed by Details once the job is over; retire keeps only the part that is wanted
+        kept: list[File] = [*files.targets, *files.references]
         created = False
         try:
             os.mkdir(folder)
             created = True
-            tracks = self._tracks(folder, targets)
+            tracks = self._tracks(folder, files.targets, files.float32)
         except OSError as error:
             if created:
                 self._forget(folder)
@@ -328,7 +419,8 @@ class Storage:
             job_id=job_id,
             session=session,
             path=folder,
-            inputs=[*targets, *references],
+            inputs=inputs,
+            kept=kept,
             tracks=tracks,
             profile=os.path.join(folder, PROFILE_FILE),
             archive=os.path.join(folder, ARCHIVE_FILE),
@@ -350,9 +442,10 @@ class Storage:
         return record
 
     @staticmethod
-    def _tracks(folder: str, targets: Sequence[File]) -> list[dict[str, Output]]:
-        """Make a folder for every mix and name its four files; the folder name is the place in the request."""
+    def _tracks(folder: str, targets: Sequence[Track], float32: bool) -> list[dict[str, Output]]:
+        """Make a folder for every mix and name its files; the folder name is the place in the request."""
         width = max(2, len(str(len(targets))))
+        files = {**OUTPUT_FILES, **(FLOAT_FILE if float32 else {}), **GRAPH_FILE}
         tracks = []
         for number, target in enumerate(targets, start=1):
             path = os.path.join(folder, f"{number:0{width}d}")
@@ -361,7 +454,7 @@ class Storage:
             tracks.append(
                 {
                     kind: Output(new_id(), kind, os.path.join(path, file_name), DOWNLOAD_NAMES[kind].format(stem))
-                    for kind, file_name in OUTPUT_FILES.items()
+                    for kind, file_name in files.items()
                 }
             )
         return tracks
@@ -378,9 +471,11 @@ class Storage:
                 return False
             return not folder.retired or self.clock() < folder.expires_at
 
-    def retire(self, folder: JobFolder, keep: bool) -> bool:
+    def retire(self, folder: JobFolder, keep: bool, wanted: Sequence[File] = ()) -> bool:
         """End a job: start its retrieval period and release its inputs, once.
 
+        Of the inputs that Details may need, only the wanted ones stay protected until the results expire,
+        even past their own time: the mixes that finished, and the reference of a finished single pair.
         Call it before the final state is published. Return whether the folder should be wiped.
         """
         with self._lock:
@@ -390,7 +485,17 @@ class Storage:
             folder.expires_at = self.clock() + self._settings.ttl_sec
             for file in folder.inputs:
                 file.pins -= 1
+            # A mix without a master cannot be measured, and a job that keeps nothing wants nothing
+            folder.kept = [file for file in folder.kept if file in wanted]
+            for file in folder.kept:
+                file.pins += 1
         return not keep
+
+    def _release(self, folder: JobFolder) -> None:
+        """Let go of the inputs that a job kept for Details. Call with the lock held, once per job."""
+        for file in folder.kept:
+            file.pins -= 1
+        folder.kept = []
 
     def wipe(self, folder: JobFolder) -> None:
         """Remove the folder of a job that has nothing to download."""
@@ -454,18 +559,37 @@ class Storage:
             now = self.clock()
             for session in list(self._sessions.values()):
                 dead = not self._alive(session, now)
-                for file_id, file in list(session.files.items()):
-                    if not file.pins and (dead or file.expires_at <= now):
-                        del session.files[file_id]
-                        doomed.append(file.path)
+                # The jobs go first: an input that one of them kept for Details may be due right after
                 for job_id, job_folder in list(session.jobs.items()):
                     if job_folder.retired and (dead or job_folder.expires_at <= now):
                         del session.jobs[job_id]
                         doomed.append(job_folder.path)
+                        self._release(job_folder)
+                for file_id, file in list(session.files.items()):
+                    if not file.pins and (dead or file.expires_at <= now):
+                        del session.files[file_id]
+                        doomed.append(file.path)
                 if dead and not session.jobs:
                     del self._sessions[session.token]
         for path in doomed:
             self._forget(path)
+
+    def _read_profile(self, path: str) -> ProfileInfo:
+        """Check an uploaded profile the way the library reads it, before any job gets to use it."""
+        limits = self._settings
+        try:
+            profile = mg.Profile.load(path)
+        except mg.ModuleError as error:
+            raise Rejected("4107", library_text(4107)) from error
+        if profile.internal_sample_rate != INTERNAL_RATE or profile.fft_size != FFT_SIZE:
+            # The library looks at this only when a mix is mastered; the server has one configuration
+            raise Rejected("4108", library_text(4108))
+        if len(profile.analyses) > limits.max_profile_references:
+            raise Rejected(
+                "too_many_references",
+                f"A profile can hold up to {limits.max_profile_references} references on this server.",
+            )
+        return ProfileInfo(profile.internal_sample_rate, profile.fft_size, len(profile.analyses))
 
     def _alive(self, session: Session, now: float | None = None) -> bool:
         """A session lasts while it is used, while one of its jobs waits or runs, or while a result can be fetched."""
@@ -535,6 +659,46 @@ def whole(path: str) -> bool:
     except OSError:
         pass
     return False
+
+
+def whole_json(path: str) -> bool:
+    """Tell whether a written JSON file holds one whole document.
+
+    The check of a WAV is for RIFF chunks. Here a writer on a full disk leaves a file that ends early.
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return isinstance(json.load(handle), dict)
+    except (OSError, ValueError):
+        return False
+
+
+def library_text(code: int) -> str:
+    """The text that the library sends with one of its error codes."""
+    return str(mg.ModuleError(mg.Code(code))).partition(": ")[2]
+
+
+def _only_tracks(*groups: Sequence[File]) -> list[Track]:
+    """The files as tracks, or Rejected for the first one that is a profile."""
+    tracks = []
+    for group in groups:
+        for file in group:
+            if not isinstance(file, Track):
+                raise Rejected("audio_expected", AUDIO_EXPECTED)
+            tracks.append(file)
+    return tracks
+
+
+def _is_profile(name: str | None) -> bool:
+    # The name decides what a file is, as with audio: the server stores it under an ID of its own
+    return (name or "").lower().endswith(PROFILE_SUFFIX)
+
+
+def shown(limit: int) -> str:
+    """A limit of bytes in whole MiB, or in whole KiB when it is smaller than one MiB."""
+    if limit % MB == 0:
+        return f"{limit // MB} MiB"
+    return f"{limit // 1024} KiB"
 
 
 def new_id() -> str:
