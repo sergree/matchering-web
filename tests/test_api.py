@@ -8,7 +8,7 @@ import struct
 import pytest
 from fastapi.testclient import TestClient
 
-from matchering_web.app import API, COOKIE
+from matchering_web.app import API, COOKIE, JobStatus
 from matchering_web.settings import LONGEST_TRACK_SEC, MB, Settings
 
 from .helpers import (
@@ -18,9 +18,11 @@ from .helpers import (
     RATE,
     Server,
     chunk,
+    library_message,
     multipart,
     parts_of,
     rf64,
+    stored,
     streamed_post,
     wav_bytes,
     wave,
@@ -66,8 +68,9 @@ CUT = [
 INVALID_JOBS = [
     {"target_ids": [], "reference_ids": ["t"]},
     {"target_ids": ["t"], "reference_ids": []},
-    {"target_ids": ["t", "u"], "reference_ids": ["r"]},
-    {"target_ids": ["t"], "reference_ids": ["r", "s"]},
+    # Several IDs are fine now, the same one twice is not: a list names files, it does not count them
+    {"target_ids": ["t", "t"], "reference_ids": ["r"]},
+    {"target_ids": ["t"], "reference_ids": ["r", "r"]},
     {"target_ids": "t", "reference_ids": ["r"]},
     {"target_ids": [1], "reference_ids": ["r"]},
     {"target_ids": ["t"], "reference_ids": ["r"], "profile_id": "p"},
@@ -81,10 +84,6 @@ OPERATIONS = {
     ("get", "/api/v1/jobs/{job_id}/files/{output_id}"),
     ("post", "/api/v1/jobs/{job_id}/cancel"),
 }
-
-
-def stored(server: Server) -> list[str]:
-    return sorted(path.name for path in server.data.joinpath("files").iterdir())
 
 
 def upload(server: Server, name: str, data: bytes):
@@ -163,6 +162,24 @@ def test_a_job_request_that_breaks_the_contract_never_queues(server: Server, bod
     assert len(server.app.state.jobs) == 0
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"target_ids": ["t", "u"], "reference_ids": ["r"]},
+        {"target_ids": ["t"], "reference_ids": ["r", "s"]},
+        {"target_ids": ["t", "u"], "reference_ids": ["r", "s"]},
+    ],
+)
+def test_longer_lists_are_a_valid_request_whose_unknown_ids_are_a_404(server: Server, body: dict[str, object]) -> None:
+    # The old ban on several IDs is gone, and an unknown file is still no request validation error
+    response = server.client.post(f"{API}/jobs", headers=KEYED, json=body)
+    assert (response.status_code, response.json()) == (
+        404,
+        {"code": "unknown_file", "message": "The mix or reference is missing or has expired. Upload it again."},
+    )
+    assert len(server.app.state.jobs) == 0
+
+
 def test_a_job_needs_an_idempotency_key(server: Server) -> None:
     body = {"target_ids": ["t"], "reference_ids": ["r"]}
     assert server.client.post(f"{API}/jobs", headers=MARKER, json=body).status_code == 422
@@ -228,7 +245,7 @@ def test_oversized_uploads_are_refused_while_they_arrive(server: Server) -> None
     response = client.post(f"{API}/files", headers=MARKER, files={"file": ("big.wav", over, "audio/wav")})
     assert (response.status_code, response.json()) == (
         413,
-        {"code": "file_too_large", "message": "The file is larger than 1 MB"},
+        {"code": "file_too_large", "message": "The file exceeds 1 MiB."},
     )
     assert stored(server) == []
     # The same road must carry a small file, or the checks above prove nothing
@@ -256,19 +273,96 @@ def test_openapi_describes_the_api_and_there_are_no_help_pages(server: Server) -
         if method == "post":
             assert parameters(path, method)[("header", "X-Matchering")] is True
     assert parameters("/api/v1/jobs", "post")[("header", "Idempotency-Key")] is True
-    assert {"403", "404", "409"} <= set(paths["/api/v1/jobs"]["post"]["responses"])
+    assert {"403", "404", "409", "422", "507"} <= set(paths["/api/v1/jobs"]["post"]["responses"])
+    jobs = paths["/api/v1/jobs"]["post"]["responses"]["422"]["content"]["application/json"]["schema"]
+    assert {part["$ref"].rsplit("/", 1)[-1] for part in jobs["anyOf"]} == {"Error", "HTTPValidationError"}
     # Too large: plain text from the body limit or JSON about the file alone, malformed: either shape
     upload = paths["/api/v1/files"]["post"]["responses"]
     assert set(upload["400"]["content"]) == {"application/json"}
     assert set(upload["413"]["content"]) == {"application/json", "text/plain"}
+    assert "507" in upload
     both = upload["422"]["content"]["application/json"]["schema"]
     assert {part["$ref"].rsplit("/", 1)[-1] for part in both["anyOf"]} == {"Error", "HTTPValidationError"}
     schema = server.client.get("/openapi.json").json()
-    assert {"Error", "HTTPValidationError", "JobStatus", "ItemError"} <= set(schema["components"]["schemas"])
+    models = schema["components"]["schemas"]
+    assert {"Error", "HTTPValidationError", "JobStatus", "ItemError", "JobError"} <= set(models)
     # An interrupted job reports no code, a library error does: the schema must allow both
-    assert schema["components"]["schemas"]["ItemError"]["required"] == ["message"]
-    assert "using a reference track" in schema["info"]["summary"]
+    assert models["ItemError"]["required"] == ["message"]
+    assert models["JobError"]["required"] == ["message"]
+    assert set(models["JobStatus"]["required"]) == {"job_id", "state", "items"}
+    assert set(models["JobStatus"]["properties"]) == {
+        "job_id",
+        "state",
+        "stage",
+        "reference_count",
+        "reference_index",
+        "reference_id",
+        "items",
+        "error",
+        "zip",
+        "expires_at",
+    }
+    assert set(models["JobStage"]["enum"]) == {"analyzing", "mastering", "packaging"}
+    assert "partial" in models["State"]["enum"]
+    assert {"wav16", "wav24", "preview_target", "preview_result"} <= set(models["Item"]["properties"])
+    request = models["JobRequest"]["properties"]
+    assert request["target_ids"]["minItems"] == 1 and request["reference_ids"]["minItems"] == 1
+    assert models["JobRequest"]["additionalProperties"] is False
+    # A WAV and a ZIP leave through the same route
+    files = paths["/api/v1/jobs/{job_id}/files/{output_id}"]["get"]["responses"]["200"]["content"]
+    assert set(files) == {"audio/wav", "application/zip"}
+    # The schema shows a job on its way as well as after it ended, and every example is a real answer
+    for path, method in (("/api/v1/jobs/{job_id}", "get"), ("/api/v1/jobs/{job_id}/cancel", "post")):
+        shown = paths[path][method]["responses"]["200"]["content"]["application/json"]
+        assert "schema" in shown and {"analyzing", "mastering", "partial", "reference failed"} <= set(shown["examples"])
+        for example in shown["examples"].values():
+            JobStatus.model_validate(example["value"])
+    assert "using reference tracks" in schema["info"]["summary"]
     assert server.client.get("/docs").status_code == 404 and server.client.get("/redoc").status_code == 404
+
+
+def test_the_examples_of_the_schema_tell_of_one_job_with_the_texts_of_the_library(server: Server) -> None:
+    operation = server.client.get("/openapi.json").json()["paths"][f"{API}/jobs/{{job_id}}"]["get"]
+    examples = operation["responses"]["200"]["content"]["application/json"]["examples"]
+    mixes = set()
+    for example in examples.values():
+        status = JobStatus.model_validate(example["value"])
+        mixes.add(tuple(item.target_id for item in status.items))
+        for error in (status.error, *(item.error for item in status.items)):
+            # A code of the library comes with the text of the library, never with one of the server
+            if error is not None and error.code is not None:
+                assert error.message == library_message(error.code)
+    # Every example tells of the same job, three mixes on their way from the analysis to the end
+    assert len(examples) == 4 and mixes == {("mix1", "mix2", "mix3")}
+    assert examples["partial"]["value"]["items"][1]["error"]["code"] == 4005
+    assert examples["reference failed"]["value"]["error"]["reference_id"] == "ref2"
+
+
+def test_the_descriptions_of_the_schema_say_what_a_client_must_know(server: Server) -> None:
+    paths = server.client.get("/openapi.json").json()["paths"]
+    start = paths["/api/v1/jobs"]["post"]["description"]
+    assert "using the same blend of equally weighted references for each mix" in start
+    # The limits are those of this very server, and files of both lists count together
+    assert "8 files" in start and "both mixes and references" in start
+    assert "16 MiB for uploads" in start and "48 MiB for decoded audio" in start
+    lists = paths["/api/v1/jobs"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    request = server.client.get("/openapi.json").json()["components"]["schemas"][lists.rsplit("/", 1)[-1]]
+    assert "Each file ID appears once" in request["properties"]["target_ids"]["description"]
+    poll = paths[f"{API}/jobs/{{job_id}}"]["get"]["description"]
+    assert "check for a zip link when the job ends" in poll
+    assert "If the archive fails, the individual WAV files are still available" in poll
+    # A cancel has nothing left to stop once every mix is over
+    assert "cancellation has no effect" in paths[f"{API}/jobs/{{job_id}}/cancel"]["post"]["description"]
+    # The link to the archive is not promised for every job that ended
+    zip_link = server.client.get("/openapi.json").json()["components"]["schemas"]["JobStatus"]["properties"]["zip"]
+    assert "after the server successfully creates the archive" in zip_link["description"]
+
+
+def test_the_same_file_id_twice_is_refused_with_a_plain_sentence(server: Server) -> None:
+    body = {"target_ids": ["t", "t"], "reference_ids": ["r"]}
+    response = server.client.post(f"{API}/jobs", headers=KEYED, json=body)
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["msg"] == "Value error, Each file ID can appear only once per list."
 
 
 @pytest.mark.parametrize("value", ["901", "3600", "0", "-5", "soon"])
@@ -287,3 +381,32 @@ def test_the_track_limit_may_be_lower_or_equal_to_the_library_one(
     else:
         monkeypatch.setenv("MGW_MAX_LENGTH_SEC", value)
     assert Settings.from_env().max_length_sec == (LONGEST_TRACK_SEC if value is None else int(value))
+
+
+def test_job_limits_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    defaults = Settings.from_env()
+    assert (defaults.max_files, defaults.max_total_bytes, defaults.max_total_decoded_bytes) == (
+        40,
+        8192 * MB,
+        16384 * MB,
+    )
+    assert defaults.disk_reserve_bytes == 64 * MB
+    monkeypatch.setenv("MGW_MAX_FILES", "12")
+    monkeypatch.setenv("MGW_MAX_TOTAL_MB", "1500")
+    monkeypatch.setenv("MGW_MAX_DECODED_TOTAL_MB", "3000")
+    monkeypatch.setenv("MGW_DISK_RESERVE_MB", "5")
+    limits = Settings.from_env()
+    assert (limits.max_files, limits.max_total_bytes, limits.max_total_decoded_bytes) == (12, 1500 * MB, 3000 * MB)
+    assert limits.disk_reserve_bytes == 5 * MB
+
+
+@pytest.mark.parametrize(
+    "name", ["MGW_MAX_FILES", "MGW_MAX_TOTAL_MB", "MGW_MAX_DECODED_TOTAL_MB", "MGW_DISK_RESERVE_MB"]
+)
+@pytest.mark.parametrize("value", ["0", "-1", "two", "1.5"])
+def test_a_job_limit_that_is_not_a_whole_positive_number_is_refused_at_start(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValueError, match=name):
+        Settings.from_env()

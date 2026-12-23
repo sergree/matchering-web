@@ -10,8 +10,12 @@ from dataclasses import dataclass
 import matchering as mg
 
 MB = 1024 * 1024
+# The server sizes everything by the default settings of the library
+LIBRARY = mg.Config()
 # The server cannot accept a longer track than the library masters
-LONGEST_TRACK_SEC = int(mg.Config().max_length)
+LONGEST_TRACK_SEC = int(LIBRARY.max_length)
+INTERNAL_RATE = LIBRARY.internal_sample_rate
+PREVIEW_FRAMES = LIBRARY.preview_size
 
 
 @dataclass(frozen=True)
@@ -22,6 +26,10 @@ class Settings:
     max_upload_bytes: int
     max_length_sec: int
     max_decoded_bytes: int
+    max_files: int
+    max_total_bytes: int
+    max_total_decoded_bytes: int
+    disk_reserve_bytes: int
     ttl_sec: int
 
     @classmethod
@@ -32,6 +40,10 @@ class Settings:
             max_upload_bytes=_positive_int("MGW_MAX_UPLOAD_MB", 256) * MB,
             max_length_sec=_at_most("MGW_MAX_LENGTH_SEC", LONGEST_TRACK_SEC, LONGEST_TRACK_SEC),
             max_decoded_bytes=_positive_int("MGW_MAX_DECODED_MB", 2048) * MB,
+            max_files=_positive_int("MGW_MAX_FILES", 40),
+            max_total_bytes=_positive_int("MGW_MAX_TOTAL_MB", 8192) * MB,
+            max_total_decoded_bytes=_positive_int("MGW_MAX_DECODED_TOTAL_MB", 16384) * MB,
+            disk_reserve_bytes=_positive_int("MGW_DISK_RESERVE_MB", 64) * MB,
             ttl_sec=_positive_int("MGW_TTL_MIN", 60) * 60,
         )
 
