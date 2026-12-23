@@ -11,7 +11,16 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from .helpers import ALBUM_WORKER, IDLE_WORKER, LIAR_WORKER, Server, library_message, profile_bytes, serve
+from .helpers import (
+    ALBUM_WORKER,
+    DETAILS_WORKER,
+    IDLE_WORKER,
+    LIAR_WORKER,
+    Server,
+    library_message,
+    profile_bytes,
+    serve,
+)
 
 Worker = Callable[..., None]
 
@@ -43,6 +52,7 @@ def workers(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SimpleNamespac
         ("mgw_idle_worker", IDLE_WORKER),
         ("mgw_liar_worker", LIAR_WORKER),
         ("mgw_album_worker", album),
+        ("mgw_details_worker", DETAILS_WORKER.replace("$PROFILE", repr(str(template)))),
     )
     for name, source in sources:
         (folder / f"{name}.py").write_text(source, encoding="utf-8")
@@ -52,6 +62,7 @@ def workers(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SimpleNamespac
             idle=importlib.import_module("mgw_idle_worker").wait,
             liar=importlib.import_module("mgw_liar_worker"),
             album=importlib.import_module("mgw_album_worker"),
+            details=importlib.import_module("mgw_details_worker"),
         )
     finally:
         sys.path.remove(str(folder))
@@ -73,3 +84,9 @@ def liar(workers: SimpleNamespace) -> ModuleType:
 def album(workers: SimpleNamespace) -> ModuleType:
     """Stand-ins for every step of a job with several mixes; the analysis one goes by `analyzer`."""
     return workers.album
+
+
+@pytest.fixture
+def measure(workers: SimpleNamespace) -> ModuleType:
+    """Stand-ins for the process that measures one finished mix; the server takes them by `measurer`."""
+    return workers.details

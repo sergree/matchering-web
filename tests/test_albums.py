@@ -32,6 +32,7 @@ from matchering_web.storage import DISK_FULL, NO_SPACE, OUTPUT_FILES, File, Reje
 
 from .helpers import (
     BASE,
+    DEFAULTS,
     MARKER,
     MASTERS,
     MB,
@@ -144,6 +145,7 @@ def test_while_the_references_are_analyzed_the_job_names_the_one_it_reads(
         "reference_count": 2,
         "reference_index": place,
         "reference_id": files.refs[place - 1]["file_id"],
+        "settings": DEFAULTS,
         "items": [{"target_id": file["file_id"], "state": "queued"} for file in files.mixes],
     }
 
@@ -205,6 +207,7 @@ def test_a_queued_album_is_cancelled_without_a_process(server: Server, album: Mo
     assert api.status(waiting) == {
         "job_id": waiting,
         "state": "queued",
+        "settings": DEFAULTS,
         "items": [{"target_id": file["file_id"], "state": "queued"} for file in files.mixes],
     }
     status = api.cancel(waiting)
@@ -461,8 +464,14 @@ def test_a_disk_that_fills_up_under_the_job_stops_it_and_keeps_what_is_done(serv
 
 @pytest.mark.parametrize(
     ("room", "how", "message"),
-    [(PLENTY, "replaced", NO_ARCHIVE), (0, "room", NO_ARCHIVE_DISK), (PLENTY, "real", NO_ARCHIVE)],
-    ids=["write", "disk", "real"],
+    [
+        (PLENTY, "replaced", NO_ARCHIVE),
+        (0, "room", NO_ARCHIVE_DISK),
+        (PLENTY, "real", NO_ARCHIVE),
+        (PLENTY, "unknown", NO_ARCHIVE),
+        (PLENTY, "unknown_after_write", NO_ARCHIVE),
+    ],
+    ids=["write", "disk", "real", "unknown", "unknown_after_write"],
 )
 def test_an_archive_that_cannot_be_written_costs_no_master(
     server: Server, album: ModuleType, monkeypatch: pytest.MonkeyPatch, room: int, how: str, message: str
@@ -470,13 +479,20 @@ def test_an_archive_that_cannot_be_written_costs_no_master(
     files = upload(server)
     server.jobs.worker, server.jobs.analyzer = album.wait_last, album.scan
 
+    def unavailable(path: str) -> int:
+        raise OSError("test: free space is unavailable")
+
     def failing(folder, entries, stopping):
+        if how == "unknown_after_write":
+            monkeypatch.setattr(server.storage, "free", unavailable)
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    if how == "replaced":
+    if how in ("replaced", "unknown_after_write"):
         monkeypatch.setattr(server.storage, "pack", failing)
     job_id = server.api.start(files.mixes, files.refs)["job_id"]
     server.api.at_item(job_id, 2, "running", "loading")
+    if how == "unknown":
+        monkeypatch.setattr(server.storage, "free", unavailable)
     if how == "real":
         # A folder sits where the archive is written: the real packing fails and has to clean up after itself
         (server.data / "jobs" / job_id / "masters.zip.part").mkdir()
@@ -545,8 +561,8 @@ def test_a_file_that_expires_between_admission_and_pinning_makes_no_job(
     clock.skip(300)
     original = server.storage.admit
 
-    def late(session, target_ids, reference_ids):
-        taken = original(session, target_ids, reference_ids)
+    def late(session, *args):
+        taken = original(session, *args)
         # The files run out of time right after the check of the whole job
         clock.skip(301)
         return taken
@@ -677,9 +693,10 @@ def test_a_zip_download_that_breaks_off_closes_the_file_and_leaves_it_whole(
 
 
 def test_archive_names_are_unique_and_safe_whatever_the_upload_names_say(tmp_path: Path, album: ModuleType) -> None:
-    # Eighty characters of three bytes each are 240 bytes before the number and the suffix are added
+    # Eighty characters of three bytes each are 240 bytes before the number and the suffix are added,
+    # and seventy-two are the most that fit beside the longest suffix, the one of the float master
     ideographs = "\u97f3" * 80
-    eight = "\u97f3" * 74
+    eight = "\u97f3" * 72
     for server in serve(tmp_path, max_files=12):
         server.jobs.worker, server.jobs.analyzer = album.finish, album.scan
         names = [

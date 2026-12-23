@@ -4,9 +4,11 @@
 """The local HTTP API and the lifetime of the server."""
 
 import logging
+import math
 import os
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -16,18 +18,43 @@ from urllib.parse import quote, urlsplit
 import matchering as mg
 from fastapi import Cookie, FastAPI, File, Header, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import http_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, WithJsonSchema, field_validator, model_validator
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import __version__
-from .jobs import Conflict, Job, JobManager, JobStage, Stage, State, split_code
+from .jobs import (
+    NO_GRAPH,
+    Conflict,
+    Gone,
+    Job,
+    JobManager,
+    JobStage,
+    Mastering,
+    NotReady,
+    Stage,
+    State,
+    Unknown,
+)
 from .settings import MB, Settings
-from .storage import DISK_FULL, FULL_DISK, Rejected, Session, Storage
+from .storage import (
+    DISK_FULL,
+    FULL_DISK,
+    PROFILE_FORMAT,
+    ProfileFile,
+    Rejected,
+    Session,
+    Storage,
+    Track,
+    library_text,
+    shown,
+)
 
 API = "/api/v1"
 FILES = f"{API}/files"
@@ -42,7 +69,16 @@ SESSION_REQUIRED = "Call POST /api/v1/session first and send its cookie"
 UNKNOWN_FILE = "The mix or reference is missing or has expired. Upload it again."
 UNKNOWN_JOB = "Unknown job"
 UNKNOWN_OUTPUT = "This output does not exist or is not ready yet"
+UNKNOWN_MIX = "This mix is not part of the job"
+MIX_NOT_READY = "Details are available only for completed mixes."
+ONE_SIDE = "Send either reference_ids or profile_id, but not both."
+NO_NULL = "Omit optional fields instead of sending null."
+KEY_CONFLICT = "This key was already used for a different request."
+# The fields of the job request that may be left out
+OPTIONAL = frozenset({"reference_ids", "profile_id", "settings"})
 FORBIDDEN = {"description": "No or expired session cookie, a foreign Origin, or a missing X-Matchering header"}
+# What a link hands out: every kind of output that is not a WAV
+MEDIA = {"zip": "application/zip", "report": "application/json", "profile": "application/json"}
 # The body FastAPI and Starlette send for a request that they could not parse
 DETAIL = {"schema": {"type": "object", "properties": {"detail": {"type": "string"}}, "required": ["detail"]}}
 # What the server answers either with its own code or with the list of FastAPI
@@ -97,24 +133,95 @@ class FileInfo(BaseModel):
     duration: float = Field(description="Length in seconds")
 
 
-class JobRequest(BaseModel):
-    """Each mix gets one master in two bit depths, using the same set of references."""
+class ProfileInfo(BaseModel):
+    """A stored reference profile that jobs can use in place of reference tracks."""
 
-    model_config = ConfigDict(extra="forbid")
+    file_id: str
+    name: str = Field(description="The sent file name, for display only")
+    size: int = Field(description="File size in bytes")
+    format: str = Field(description="Always MGPROFILE")
+    sample_rate: int = Field(description="Sample rate that the references were analyzed at, in Hz")
+    fft_size: int = Field(description="Length of the FFT window that the references were analyzed with, in samples")
+    reference_count: int = Field(description="How many reference tracks the profile blends")
+
+
+class JobSettings(BaseModel):
+    """How every mix of a job is mastered. Leave out what you do not change."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    eq_strength: Annotated[float, Field(strict=True, ge=0, le=1)] = Field(
+        default=1.0,
+        description="Share of the reference EQ to apply, from 0 to 1. 0 keeps the level matching and bypasses the EQ",
+    )
+    dither: StrictBool = Field(default=True, description="Add dither to both PCM masters and both PCM previews")
+    float32: StrictBool = Field(
+        default=False,
+        description="Also write a 32-bit float WAV without limiter and normalization, as `wav32`. "
+        "Its peaks may exceed full scale",
+    )
+
+
+class JobRequest(BaseModel):
+    """Each mix gets masters in two bit depths, or three with a float one, from the same references or one profile."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            # Whole requests, as a client sends them: with reference tracks, or with a profile and settings
+            "examples": [
+                {"target_ids": ["mix1", "mix2", "mix3"], "reference_ids": ["ref1", "ref2"]},
+                {
+                    "target_ids": ["mix1", "mix2"],
+                    "profile_id": "p1",
+                    "settings": {"eq_strength": 0.65, "dither": False, "float32": True},
+                },
+            ],
+            # The right side of a job is one of the two, which the server checks as well
+            "oneOf": [{"required": ["reference_ids"]}, {"required": ["profile_id"]}],
+        },
+    )
 
     target_ids: list[str] = Field(
-        min_length=1, description="Uploaded mixes, in the order to master them. Each file ID appears once"
+        min_length=1,
+        description="Uploaded mixes, in the order to master them. Each file ID appears once",
+        json_schema_extra={"uniqueItems": True},
     )
-    reference_ids: list[str] = Field(
-        min_length=1, description="Equally weighted reference tracks. Each file ID appears once"
+    reference_ids: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        description="Reference tracks of audio, blended with equal weights. Each file ID appears once. "
+        "Send either this list or `profile_id`",
+        json_schema_extra={"uniqueItems": True},
     )
+    profile_id: str | None = Field(
+        default=None,
+        description="An uploaded .mgprofile, in place of `reference_ids`. Its references are blended with the two sets "
+        "of weights that the profile was made with",
+    )
+    settings: JobSettings | None = Field(
+        default=None, description="How to master every mix. What you leave out gets its default"
+    )
+
+    @field_validator("reference_ids", "profile_id", "settings", mode="before")
+    @classmethod
+    def _not_null(cls, value: object) -> object:
+        if value is None:
+            raise ValueError(NO_NULL)
+        return value
 
     @field_validator("target_ids", "reference_ids")
     @classmethod
-    def _once(cls, ids: list[str]) -> list[str]:
-        if len(set(ids)) != len(ids):
+    def _once(cls, ids: list[str] | None) -> list[str] | None:
+        if ids is not None and len(set(ids)) != len(ids):
             raise ValueError("Each file ID can appear only once per list.")
         return ids
+
+    @model_validator(mode="after")
+    def _one_side(self) -> "JobRequest":
+        if (self.reference_ids is None) == (self.profile_id is None):
+            raise ValueError(ONE_SIDE)
+        return self
 
 
 class JobAccepted(BaseModel):
@@ -131,6 +238,28 @@ class ItemError(BaseModel):
     message: str
 
 
+class Loudness(BaseModel):
+    """Integrated loudness and true peak of one track: what `before` and `after` of the Details hold."""
+
+    integrated_lufs: float | None = Field(
+        description="Integrated loudness in LUFS. `null` for a track shorter than 400 ms or too quiet to pass the gate"
+    )
+    true_peak_db: float | None = Field(description="True peak in dBTP. `null` for digital silence")
+
+
+# A measurement travels as a plain dictionary: it keeps its `null` where the answer leaves absent fields out
+Measured = Annotated[dict[str, float | None], WithJsonSchema(Loudness.model_json_schema(), mode="serialization")]
+
+
+class TrackDetails(BaseModel):
+    """The request to measure one finished mix, and how far it is."""
+
+    state: Literal["queued", "running", "done", "failed"]
+    before: Measured | None = Field(default=None, description="The whole mix, the way the library prepared it")
+    after: Measured | None = Field(default=None, description="The WAV master with 24 bits")
+    error: str | None = Field(default=None, description="What could not be delivered. Only when the state is failed")
+
+
 class Item(BaseModel):
     """One mix of a job."""
 
@@ -140,8 +269,19 @@ class Item(BaseModel):
     error: ItemError | None = Field(default=None, description="Only when the state is failed")
     wav16: str | None = Field(default=None, description="Link to the 16-bit WAV master")
     wav24: str | None = Field(default=None, description="Link to the 24-bit WAV master")
+    wav32: str | None = Field(
+        default=None, description="Link to the 32-bit float WAV without limiter; only when the job asked for it"
+    )
     preview_target: str | None = Field(default=None, description="Link to the WAV preview of the mix")
     preview_result: str | None = Field(default=None, description="Link to the WAV preview of the master")
+    report: str | None = Field(
+        default=None,
+        description="Link to a JSON file with the EQ curve and the limiter reduction of this mix. "
+        "Missing when the graph could not be saved",
+    )
+    details: TrackDetails | None = Field(
+        default=None, description="Loudness before and after. Only after a request for the Details of this mix"
+    )
 
 
 class JobError(BaseModel):
@@ -168,6 +308,9 @@ class JobStatus(BaseModel):
     )
     reference_id: str | None = Field(default=None, description="The reference being analyzed; only during analysis")
     items: list[Item] = Field(description="One item per mix, in the order of the request")
+    settings: JobSettings = Field(
+        description="How every mix of the job is mastered, with the defaults of what the request left out"
+    )
     error: JobError | None = Field(
         default=None,
         description="Why the job stopped as a whole, or why it has no ZIP; a mix keeps its own error. "
@@ -176,19 +319,23 @@ class JobStatus(BaseModel):
     )
     zip: str | None = Field(
         default=None,
-        description="ZIP of the 16-bit and 24-bit masters for each completed mix. Available only for jobs "
-        "with multiple mixes, after the server successfully creates the archive.",
+        description="ZIP with the 16-bit and 24-bit masters of each completed mix, and with the float master "
+        "when the job asked for it. Available only for jobs with multiple mixes, after the server "
+        "successfully creates the archive",
+    )
+    profile: str | None = Field(
+        default=None,
+        description="Link to the reference profile of the job's own reference tracks, as an .mgprofile file. "
+        "For a job with several files it comes with the first finished mix, for a single pair only after a "
+        "request for Details. A profile that the job took from the client is not given out",
     )
     expires_at: datetime | None = Field(default=None, description="Until when the results can be downloaded, in UTC")
 
 
-def _library(code: int) -> str:
-    """The text that the library sends with one of its error codes."""
-    return split_code(str(mg.ModuleError(mg.Code(code))))[1]
-
-
-def _links(job: str, first: int) -> dict[str, str]:
-    names = ("wav16", "wav24", "preview_target", "preview_result")
+def _links(job: str, first: int, float32: bool = False, graph: bool = True) -> dict[str, str]:
+    names = ["wav16", "wav24", *(("wav32",) if float32 else ()), "preview_target", "preview_result"]
+    if graph:
+        names.append("report")
     return {name: f"/api/v1/jobs/{job}/files/o{number}" for number, name in enumerate(names, start=first)}
 
 
@@ -198,6 +345,13 @@ def _example(summary: str, **status: object) -> dict[str, object]:
 
 _QUEUED = [{"target_id": f"mix{number}", "state": "queued"} for number in (1, 2, 3)]
 _CANCELLED = [{"target_id": f"mix{number}", "state": "cancelled"} for number in (1, 2, 3)]
+_SETTINGS = {"eq_strength": 1.0, "dither": True, "float32": False}
+_WITH_FLOAT = {"eq_strength": 0.65, "dither": False, "float32": True}
+_FAILED = {"target_id": "mix2", "state": "failed", "error": {"code": 4005, "message": library_text(4005)}}
+_LOUD = {
+    "before": {"integrated_lufs": -18.4, "true_peak_db": -4.7},
+    "after": {"integrated_lufs": -12.9, "true_peak_db": -0.3},
+}
 
 # One job of three mixes and two references on its way, for the schema and its readers.
 # The texts of the library come from the library itself, so they cannot drift from what the server answers.
@@ -209,12 +363,14 @@ STATUS_EXAMPLES = {
         reference_count=2,
         reference_index=2,
         reference_id="ref2",
+        settings=_SETTINGS,
         items=_QUEUED,
     ),
     "mastering": _example(
         "The second mix is being mastered, the first can be downloaded",
         state="running",
         stage="mastering",
+        settings=_SETTINGS,
         items=[
             {"target_id": "mix1", "state": "done", **_links("j1", 1)},
             {"target_id": "mix2", "state": "running", "stage": "matching_eq"},
@@ -224,25 +380,80 @@ STATUS_EXAMPLES = {
     "partial": _example(
         "One mix failed, the others can be downloaded",
         state="partial",
+        settings=_WITH_FLOAT,
         items=[
-            {"target_id": "mix1", "state": "done", **_links("j1", 1)},
-            {"target_id": "mix2", "state": "failed", "error": {"code": 4005, "message": _library(4005)}},
-            {"target_id": "mix3", "state": "done", **_links("j1", 5)},
+            {"target_id": "mix1", "state": "done", **_links("j1", 1, float32=True)},
+            _FAILED,
+            {"target_id": "mix3", "state": "done", **_links("j1", 7, float32=True)},
         ],
         zip="/api/v1/jobs/j1/files/z1",
+        profile="/api/v1/jobs/j1/files/p1",
         expires_at="2026-12-22T14:37:48.420154Z",
     ),
     "reference failed": _example(
         "A reference cannot be analyzed, so no mix is mastered",
         state="failed",
+        settings=_SETTINGS,
         items=_CANCELLED,
-        error={"code": 4109, "message": _library(4109), "reference_id": "ref2"},
+        error={"code": 4109, "message": library_text(4109), "reference_id": "ref2"},
         expires_at="2026-12-22T14:37:48.420154Z",
     ),
 }
 STATUS_RESPONSE = {
     "description": "The job while it runs and after it ended",
     "content": {"application/json": {"examples": STATUS_EXAMPLES}},
+}
+# The answers of one request for Details, from its place in the queue to a partial failure
+DETAILS_EXAMPLES = {
+    "queued": _example(
+        "The measurements wait in the queue behind other work",
+        state="done",
+        settings=_SETTINGS,
+        items=[
+            {"target_id": "mix1", "state": "done", **_links("j1", 1), "details": {"state": "queued"}},
+            {"target_id": "mix2", "state": "done", **_links("j1", 6)},
+        ],
+        zip="/api/v1/jobs/j1/files/z1",
+        profile="/api/v1/jobs/j1/files/p1",
+        expires_at="2026-12-22T14:37:48.420154Z",
+    ),
+    "done": _example(
+        "The mix is measured, and the profile of a single pair is ready",
+        state="done",
+        settings=_SETTINGS,
+        items=[{"target_id": "mix1", "state": "done", **_links("j1", 1), "details": {"state": "done", **_LOUD}}],
+        profile="/api/v1/jobs/j1/files/p1",
+        expires_at="2026-12-22T14:37:48.420154Z",
+    ),
+    "failed": _example(
+        "The mix is measured, but its EQ graph could not be saved",
+        state="done",
+        settings=_SETTINGS,
+        items=[
+            {
+                "target_id": "mix1",
+                "state": "done",
+                **_links("j1", 1, graph=False),
+                "details": {"state": "failed", **_LOUD, "error": NO_GRAPH},
+            }
+        ],
+        profile="/api/v1/jobs/j1/files/p1",
+        expires_at="2026-12-22T14:37:48.420154Z",
+    ),
+}
+DETAILS_SCHEMA = {"$ref": "#/components/schemas/JobStatus"}
+WAITING = {
+    "description": "The request waits in the queue or runs now. Ask again, or poll the job",
+    "content": {"application/json": {"schema": DETAILS_SCHEMA, "examples": {"queued": DETAILS_EXAMPLES["queued"]}}},
+}
+SETTLED = {
+    "description": "The request was handled before, to its end or to a failure. This is its result",
+    "content": {
+        "application/json": {
+            "schema": DETAILS_SCHEMA,
+            "examples": {name: DETAILS_EXAMPLES[name] for name in ("done", "failed")},
+        }
+    },
 }
 
 
@@ -287,8 +498,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         summary="Local API that masters one or more mixes using reference tracks",
         description=(
             "Upload your mixes and references, then start a job. Check its status to download two WAV masters "
-            "and two previews per completed mix. For multiple mixes, the server also tries to create a ZIP. "
-            "Uploads and results expire after the configured retention period."
+            "and two previews per completed mix, a 32-bit float master when the job asked for one, and the EQ "
+            "graph of each mix. For multiple mixes, the server also tries to create a ZIP. A job may take an "
+            "uploaded reference profile in place of reference tracks. Ask for the Details of a finished mix to "
+            "learn its loudness. Uploads and results expire after the configured retention period."
         ),
         lifespan=lifespan,
         docs_url=None,
@@ -298,7 +511,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(LocalOnly)
     app.add_exception_handler(ApiError, _handle_api_error)
     app.add_exception_handler(HTTPException, _handle_http_error)
-    app.openapi = _session_required(app)
+    app.add_exception_handler(RequestValidationError, _handle_invalid_request)
+    app.openapi = _adjusted(app)
 
     @app.post(
         f"{API}/session",
@@ -320,12 +534,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post(
         FILES,
         status_code=201,
-        response_model=FileInfo,
+        response_model=FileInfo | ProfileInfo,
         form_limits={"max_files": 1, "max_fields": 0},
-        summary="Upload one track",
+        summary="Upload one track or one reference profile",
         description=(
-            "Send one audio file in the `file` field of a multipart form. "
-            "The server checks and stores it, and several jobs may use it. Nothing is mastered by an upload."
+            "Send one local file in the `file` field of a multipart form: an audio file, or a reference profile "
+            "with the extension `.mgprofile`. The server checks and stores it, and several jobs may use it. "
+            "Nothing is mastered by an upload. A profile is read by the library before it gets an ID, so the "
+            "answer is a profile or an error of the library: 4107 when the file is damaged or is not a profile, "
+            f"4108 when it was made for another sample rate or FFT size. A profile may hold up to "
+            f"{settings.max_profile_references} references and take up to {shown(settings.max_profile_bytes)}."
         ),
         responses={
             400: {
@@ -342,7 +560,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 },
             },
             422: {
-                "description": "Malformed request, or a file that the server does not keep (the code says why)",
+                "description": "Malformed request, or a file that the server does not keep (the code says why). "
+                "For a profile, the code is the one of the library as text",
                 "content": OWN_OR_DETAIL,
             },
             507: {
@@ -354,10 +573,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     async def post_file(
         request: Request,
-        file: Annotated[UploadFile, File(description="One local audio file")],
+        file: Annotated[UploadFile, File(description="One local audio file, or one .mgprofile file")],
         marker: Marker,
         token: SessionCookie = None,
-    ) -> FileInfo:
+    ) -> FileInfo | ProfileInfo:
         storage, _ = _parts(request)
         session = _session(storage, token)
         if (file.size or 0) > settings.max_upload_bytes:
@@ -368,6 +587,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ApiError(error.status, error.code, error.message) from error
         if record is None:
             raise ApiError(403, "session_required", SESSION_REQUIRED)
+        if isinstance(record, ProfileFile):
+            return ProfileInfo(
+                file_id=record.file_id,
+                name=record.name,
+                size=record.size,
+                format=PROFILE_FORMAT,
+                sample_rate=record.info.sample_rate,
+                fft_size=record.info.fft_size,
+                reference_count=record.info.reference_count,
+            )
+        assert isinstance(record, Track)
         return FileInfo(file_id=record.file_id, name=record.name, size=record.size, **asdict(record.meta))
 
     @app.post(
@@ -381,13 +611,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             f"The combined size limit is {settings.max_total_bytes // MB} MiB for uploads and "
             f"{settings.max_total_decoded_bytes // MB} MiB for decoded audio. "
             "Use a new Idempotency-Key for each job. While the job is available, retrying the same request "
-            "returns the original job even if disk space has run out. Reusing the key with different files "
-            "or a different order returns HTTP 409."
+            "returns the original job even if disk space has run out. Reusing the key with a different request "
+            "returns HTTP 409. "
+            "The right side is either `reference_ids` or one uploaded `profile_id`: a profile counts as one "
+            "reference here. Reference tracks of audio are blended with equal weights. An uploaded profile "
+            "keeps the two sets of weights it was made with, one for the level and one for the EQ. "
+            "`settings` hold for every mix of the job; what you leave out gets its default. "
+            "Retrying with the defaults spelled out is the same request, another setting is HTTP 409."
         ),
         responses={
             403: {"model": Error} | FORBIDDEN,
             404: {"model": Error, "description": UNKNOWN_FILE},
-            409: {"model": Error, "description": "The key was already used for another request in this session"},
+            409: {
+                "model": Error,
+                "description": "The key was already used in this session for other files, another order, "
+                "another profile, or other settings",
+            },
             422: {
                 "description": "Malformed request, or more files, bytes, or decoded audio than one job may take",
                 "content": OWN_OR_DETAIL,
@@ -410,10 +649,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> JobAccepted:
         storage, jobs = _parts(request)
         session = _session(storage, token)
+        mastering = Mastering(**body.settings.model_dump()) if body.settings is not None else None
         try:
-            job = jobs.submit(session, body.target_ids, body.reference_ids, key)
+            job = jobs.submit(session, body.target_ids, body.reference_ids or [], key, body.profile_id, mastering)
         except Conflict as error:
-            raise ApiError(409, "idempotency_conflict", "This key was already used for other files") from error
+            raise ApiError(409, "idempotency_conflict", KEY_CONFLICT) from error
         except Rejected as error:
             raise ApiError(error.status, error.code, error.message) from error
         if job is None:
@@ -430,7 +670,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "If the archive fails, the individual WAV files are still available. "
             "While the job runs it names its stage and, during analysis, the reference it reads. "
             "A running item names the stage of the library, a done item has four links, and a failed item carries "
-            "a Matchering error code and message when the library has one."
+            "a Matchering error code and message when the library has one. "
+            "A done item also links its EQ graph as `report`, and `wav32` when the job asked for a float master. "
+            "The answer names the `settings` of the job, and links the reference `profile` once it is ready."
         ),
         responses={
             200: STATUS_RESPONSE,
@@ -445,17 +687,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get(
         f"{API}/jobs/{{job_id}}/files/{{output_id}}",
         response_class=StreamingResponse,
-        summary="Download a WAV or a ZIP",
+        summary="Download a WAV, a ZIP, a report, or a profile",
         description=(
             "Use a link from the job status to download a file. Each completed mix has four WAV links, "
-            "even while the next mix is running. Download the ZIP only if the job status includes a `zip` link."
+            "`wav16`, `wav24`, `preview_target`, and `preview_result`, even while the next mix is running, "
+            "and a fifth one, `wav32`, when the job asked for a float master. "
+            "`report` is a JSON file with the `eq` and the `limiter` of the mix, as the library reports them. "
+            "`profile` is the reference profile as an `.mgprofile` file: read it with `mg.Profile.load`, "
+            "or pass its path to `mg.process`. Download the ZIP only if the job status includes a `zip` link."
         ),
         responses={
             200: {
-                "description": "The whole WAV file, or the ZIP with both masters of every done mix",
+                "description": "The whole WAV file, the ZIP with every master of every done mix, "
+                "the EQ graph of one mix as JSON, or the reference profile",
                 "content": {
                     "audio/wav": {"schema": {"type": "string"}},
                     "application/zip": {"schema": {"type": "string"}},
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "description": "A report with `eq` and `limiter`, or a reference profile "
+                            "as the library saves it",
+                        }
+                    },
                 },
             },
             403: {"model": Error} | FORBIDDEN,
@@ -474,9 +728,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         size = os.fstat(handle.fileno()).st_size
         return Download(
             _chunks(handle),
-            media_type="application/zip" if output.kind == "zip" else "audio/wav",
+            media_type=MEDIA.get(output.kind, "audio/wav"),
             headers={"Content-Disposition": _attachment(output.filename), "Content-Length": str(size)},
         )
+
+    @app.post(
+        f"{API}/jobs/{{job_id}}/items/{{target_id}}/details",
+        response_model=JobStatus,
+        response_model_exclude_none=True,
+        summary="Ask for the Details of one finished mix",
+        description=(
+            "Send this without a body for a mix whose state is done. The server measures the loudness of the "
+            "whole mix and of its 24-bit WAV, and puts both into `details` of that mix. For a single mix with "
+            "a single reference it also makes the reference profile, which the job then links as `profile`. "
+            "The work waits in the queue behind whatever was queued before it. The first answer is a 202 with "
+            "`details.state` set to `queued`: poll the job from then on. Nothing is mastered again, and the "
+            "state of the job, its links, and its expiry stay as they are. "
+            "One mix is measured once: asking again, from a second tab or after a lost answer, returns the "
+            "same request with 202 while it waits or runs, or its result with 200."
+        ),
+        responses={
+            202: WAITING,
+            200: SETTLED,
+            403: {"model": Error} | FORBIDDEN,
+            404: {"model": Error, "description": UNKNOWN_MIX},
+            409: {"model": Error, "description": MIX_NOT_READY},
+        },
+    )
+    async def post_details(
+        request: Request, job_id: str, target_id: str, marker: Marker, token: SessionCookie = None
+    ) -> JSONResponse:
+        _, jobs = _parts(request)
+        job = _job(request, token, job_id)
+        try:
+            shown, state = jobs.details(job, target_id)
+        except Gone as error:
+            # The job ran out of time on its way to the queue: the same answer as for any job that is gone
+            raise ApiError(404, "unknown_job", UNKNOWN_JOB) from error
+        except Unknown as error:
+            raise ApiError(404, "unknown_mix", UNKNOWN_MIX) from error
+        except NotReady as error:
+            raise ApiError(409, "mix_not_ready", MIX_NOT_READY) from error
+        # The code comes from the same look at the job as the body, whatever the request did in between
+        return _answered(shown, 202 if state in (State.QUEUED, State.RUNNING) else 200)
 
     @app.post(
         f"{API}/jobs/{{job_id}}/cancel",
@@ -546,6 +840,33 @@ async def _handle_http_error(request: Request, error: Exception) -> Response:
     return await http_exception_handler(request, cast("Any", error))
 
 
+async def _handle_invalid_request(request: Request, error: Exception) -> JSONResponse:
+    """Answer like FastAPI does, except that the numbers JSON does not have turn into text.
+
+    FastAPI sends the input back with every error. A client that sent NaN or Infinity would get an answer
+    that is no JSON, because the serializer of Starlette refuses those numbers.
+    """
+    if not isinstance(error, RequestValidationError):
+        raise error
+    return JSONResponse({"detail": jsonable_encoder(_finite(error.errors()))}, status_code=422)
+
+
+def _finite(value: object) -> object:
+    if isinstance(value, float) and not math.isfinite(value):
+        return repr(value)
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(item) for item in value]
+    return value
+
+
+def _answered(shown: dict[str, object], code: int) -> JSONResponse:
+    """One look at a job, the way every operation returns it, under the code that goes with what it shows."""
+    body = JobStatus.model_validate(shown).model_dump(mode="json", exclude_none=True)
+    return JSONResponse(body, status_code=code)
+
+
 def _out_of_space(error: BaseException | None) -> bool:
     """Tell whether an error was caused, directly or not, by a write that the disk refused."""
     while error is not None:
@@ -555,15 +876,17 @@ def _out_of_space(error: BaseException | None) -> bool:
     return False
 
 
-def _session_required(app: FastAPI) -> Callable[[], dict[str, Any]]:
-    """Describe the session cookie as required for every operation except the one that opens it.
+def _adjusted(app: FastAPI) -> Callable[[], dict[str, Any]]:
+    """Say in the schema what the server does, where the types alone would say less.
 
-    The server still answers 403 to a request without the cookie; only the schema marks it required.
+    The session cookie is described as required for every operation except the one that opens it, while
+    the server still answers 403 to a request without the cookie. The fields of the job request that may be
+    left out refuse null, although their type allows it for the sake of the default.
     """
     build = app.openapi
 
     def openapi() -> dict[str, Any]:
-        schema = app.openapi_schema or build()
+        schema = deepcopy(app.openapi_schema or build())
         for path, operations in schema["paths"].items():
             for method, operation in operations.items():
                 if (method, path) in PUBLIC:
@@ -571,6 +894,15 @@ def _session_required(app: FastAPI) -> Callable[[], dict[str, Any]]:
                 for parameter in operation.get("parameters", []):
                     if parameter["in"] == "cookie":
                         parameter["required"] = True
+        request = schema["components"]["schemas"]["JobRequest"]["properties"]
+        for name in OPTIONAL:
+            field = request[name]
+            # The kind of the field takes the place of its optional kind. All the rest stays as it was,
+            # only the default of null goes: a field that may be left out is not one that may be null.
+            request[name] = {
+                **{key: value for key, value in field.items() if key not in ("anyOf", "default")},
+                **field["anyOf"][0],
+            }
         return schema
 
     return openapi

@@ -8,25 +8,31 @@ Nothing heavy is imported at the top, so a worker that only stands in for the re
 
 import os
 import traceback
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import sys
 
+    import matchering as mg
+
     if sys.platform == "win32":
         from multiprocessing.connection import PipeConnection as PipeEnd
     else:
         from multiprocessing.connection import Connection as PipeEnd
 
+GRAPH_FIELDS = ("eq", "limiter")
+
 
 @dataclass(frozen=True)
 class Task:
-    """The paths that one mix needs."""
+    """The paths and the settings that one mix needs."""
 
     target: str
     # The reference of a job with one mix and one reference, which needs no profile
-    reference: str
+    reference: str | None
+    # The profile that every mix of a job shares, or the one that the client uploaded
     profile: str | None
     # References as long as the mix: a profile keeps no samples, so their files are compared
     candidates: tuple[str, ...]
@@ -34,6 +40,11 @@ class Task:
     wav24: str
     preview_target: str
     preview_result: str
+    # Only a job that asked for a float master has a fifth WAV, and a stand-in for the real worker writes no graph
+    wav32: str | None = None
+    report: str | None = None
+    eq_strength: float = 1.0
+    dither: bool = True
 
 
 @dataclass(frozen=True)
@@ -44,32 +55,56 @@ class Analysis:
     profile: str
 
 
+@dataclass(frozen=True)
+class Measurement:
+    """What the Details of one finished mix need."""
+
+    target: str
+    wav24: str
+    # Only a single pair from audio has no profile yet: it is made now, from this reference
+    reference: str | None = None
+    profile: str | None = None
+
+
 def master(task: Task, sender: "PipeEnd") -> None:
-    """Master one mix and report back to the server."""
+    """Master one mix, save its EQ graph, and report back to the server."""
     import matchering as mg
 
     mg.log(info_handler=lambda message: sender.send(("stage", message)), show_codes=True)
     try:
-        profile = task.profile
-        if profile is None:
-            reference: str | mg.Profile = task.reference
-        else:
+        if task.profile is not None:
             if task.candidates:
                 # The comparison reads the mix a second time, so only a reference of the same length justifies it
-                _refuse_twin(task, os.path.dirname(profile))
-            reference = mg.Profile.load(profile)
-        mg.process(
+                _refuse_twin(task, os.path.dirname(task.profile))
+            reference: str | mg.Profile = mg.Profile.load(task.profile)
+        else:
+            # One mix with one reference goes straight to the library, like a single pair
+            assert task.reference is not None
+            reference = task.reference
+        results: list[mg.Result] = [mg.pcm16(task.wav16, dither=task.dither), mg.pcm24(task.wav24, dither=task.dither)]
+        if task.wav32 is not None:
+            # Without the limiter and the normalization the float master keeps its peaks, even above full scale
+            results.append(mg.Result(task.wav32, "FLOAT", use_limiter=False, normalize=False))
+        report = mg.process(
             target=task.target,
             reference=reference,
-            results=[mg.pcm16(task.wav16), mg.pcm24(task.wav24)],
-            preview_target=mg.pcm16(task.preview_target),
-            preview_result=mg.pcm16(task.preview_result),
+            results=results,
+            config=mg.Config(temp_folder=os.path.dirname(task.wav16), eq_strength=task.eq_strength),
+            preview_target=mg.pcm16(task.preview_target, dither=task.dither),
+            preview_result=mg.pcm16(task.preview_result, dither=task.dither),
         )
     except mg.ModuleError as error:
         sender.send(("error", str(error)))
     except Exception:
         sender.send(("crash", traceback.format_exc()))
     else:
+        if task.report is not None:
+            try:
+                _save_graph(task.report, report)
+            except Exception:
+                # The masters are written and whole: a graph that could not be saved costs its link and nothing else
+                _remove(task.report)
+                sender.send(("nograph", traceback.format_exc()))
         sender.send(("done", None))
     finally:
         sender.close()
@@ -98,6 +133,68 @@ def analyze(task: Analysis, sender: "PipeEnd") -> None:
         sender.send(("done", None))
     finally:
         sender.close()
+
+
+def measure(task: Measurement, sender: "PipeEnd") -> None:
+    """Measure one finished mix for its Details, and make the profile of a single pair. Nothing is mastered again.
+
+    The profile, the mix, and the master do not depend on each other: what fails costs itself and nothing
+    else. The outcome names only what was delivered; `failures` holds the traceback of each part that was not.
+    """
+    import matchering as mg
+    import soundfile as sf
+    from matchering.report import measure as loudness
+
+    failures: dict[str, str] = {}
+    outcome: dict[str, object] = {"failures": failures}
+    if task.reference is not None:
+        assert task.profile is not None
+        try:
+            config = mg.Config(temp_folder=os.path.dirname(task.profile))
+            mg.analyze(task.reference, config=config).save(task.profile)
+            outcome["profile"] = True
+        except Exception:
+            _remove(task.profile)
+            failures["profile"] = traceback.format_exc()
+    try:
+        outcome["before"] = _before(task)
+    except Exception:
+        failures["before"] = traceback.format_exc()
+    try:
+        master, rate = sf.read(task.wav24, always_2d=True)
+        outcome["after"] = loudness(master, rate).to_dict()
+    except Exception:
+        failures["after"] = traceback.format_exc()
+    sender.send(("measured", outcome))
+    sender.close()
+
+
+def _before(task: Measurement) -> dict[str, float | None]:
+    """Measure the whole mix the way the library prepares it, and keep nothing of the audio but its numbers.
+
+    The audio lives in this function alone, so it is gone before the master is read, also when measuring failed.
+    """
+    import matchering as mg
+    from matchering.report import measure
+
+    folder = os.path.dirname(task.wav24)
+    audio, rate = mg.load(task.target, "target", folder)
+    audio, rate = mg.check(audio, rate, mg.Config(temp_folder=folder), "target")
+    return measure(audio, rate).to_dict()
+
+
+def _save_graph(path: str, report: "mg.Report") -> None:
+    """Keep the EQ and the limiter of a report, and nothing that names a path of the server."""
+    import json
+
+    full = report.to_dict()
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        json.dump({name: full[name] for name in GRAPH_FIELDS}, handle, allow_nan=False, separators=(",", ":"))
+
+
+def _remove(path: str) -> None:
+    with suppress(OSError):
+        os.remove(path)
 
 
 def _refuse_twin(task: Task, folder: str) -> None:

@@ -46,4 +46,4 @@ Use an up-to-date Docker release. On [Docker Engine versions before 28](https://
 
 ---
 
-[Support Matchering on Tribute](https://t.me/tribute/app?startapp=de85)
+[Support Matchering on Tribute](https://web.tribute.tg/d/e85)

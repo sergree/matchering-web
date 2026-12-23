@@ -146,7 +146,7 @@ def test_three_mixes_and_two_references_give_twelve_wavs_equal_to_direct_calls(s
         master_directly(tmp_path / f"direct-{number}", data, references) for number, (_, data) in enumerate(mixes)
     ]
     for item, files in zip(status["items"], expected, strict=True):
-        assert item["state"] == "done" and set(item) == {"target_id", "state", *OUTPUTS}
+        assert item["state"] == "done" and set(item) == {"target_id", "state", "report", *OUTPUTS}
         for kind in OUTPUTS:
             assert item[kind].startswith(f"{API}/jobs/{status['job_id']}/files/")
             assert_download(client.get(item[kind]), files[kind], kind)
@@ -289,7 +289,10 @@ def test_the_mix_is_read_again_only_for_a_reference_that_may_be_the_same(
         str(profile),
         # A reference of another length cannot be the same audio; one of the same length may be
         (str(reference),) if reference_seconds == 2 else (),
-        *(str(tmp_path / f"{number}.wav") for number in range(4)),
+        wav16=str(tmp_path / "0.wav"),
+        wav24=str(tmp_path / "1.wav"),
+        preview_target=str(tmp_path / "2.wav"),
+        preview_result=str(tmp_path / "3.wav"),
     )
     sent: list[tuple[str, Any]] = []
     try:

@@ -15,7 +15,11 @@ LIBRARY = mg.Config()
 # The server cannot accept a longer track than the library masters
 LONGEST_TRACK_SEC = int(LIBRARY.max_length)
 INTERNAL_RATE = LIBRARY.internal_sample_rate
+FFT_SIZE = LIBRARY.fft_size
 PREVIEW_FRAMES = LIBRARY.preview_size
+# What one analyzed reference takes in a profile at the very most: two spectra of fft_size / 2 + 1 numbers,
+# each written with at most 24 characters, and a separator
+PROFILE_REFERENCE_BYTES = 128 * 1024
 
 
 @dataclass(frozen=True)
@@ -31,6 +35,19 @@ class Settings:
     max_total_decoded_bytes: int
     disk_reserve_bytes: int
     ttl_sec: int
+
+    @property
+    def max_profile_bytes(self) -> int:
+        """What one uploaded profile may take: the largest profile this server builds itself, with room to spare.
+
+        The limit of a whole upload counts as well: a server that takes little of anything takes little of a profile.
+        """
+        return min(self.max_upload_bytes, self.max_files * PROFILE_REFERENCE_BYTES)
+
+    @property
+    def max_profile_references(self) -> int:
+        """How many references an uploaded profile may hold: as many as one job may have beside a mix."""
+        return self.max_files - 1
 
     @classmethod
     def from_env(cls) -> "Settings":
