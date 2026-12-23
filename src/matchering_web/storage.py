@@ -19,7 +19,7 @@ from typing import BinaryIO
 import matchering as mg
 import soundfile as sf
 
-from .settings import FFT_SIZE, INTERNAL_RATE, MB, PREVIEW_FRAMES, Settings
+from .settings import INTERNAL_RATE, LIBRARY, MB, PREVIEW_FRAMES, Settings
 
 logger = logging.getLogger(__name__)
 
@@ -579,11 +579,9 @@ class Storage:
         limits = self._settings
         try:
             profile = mg.Profile.load(path)
+            profile.validate(LIBRARY)
         except mg.ModuleError as error:
-            raise Rejected("4107", library_text(4107)) from error
-        if profile.internal_sample_rate != INTERNAL_RATE or profile.fft_size != FFT_SIZE:
-            # The library looks at this only when a mix is mastered; the server has one configuration
-            raise Rejected("4108", library_text(4108))
+            raise Rejected(str(error.code), error.message) from error
         if len(profile.analyses) > limits.max_profile_references:
             raise Rejected(
                 "too_many_references",
@@ -675,7 +673,7 @@ def whole_json(path: str) -> bool:
 
 def library_text(code: int) -> str:
     """The text that the library sends with one of its error codes."""
-    return str(mg.ModuleError(mg.Code(code))).partition(": ")[2]
+    return mg.ModuleError(mg.Code(code)).message
 
 
 def _only_tracks(*groups: Sequence[File]) -> list[Track]:

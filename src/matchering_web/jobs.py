@@ -223,10 +223,10 @@ class Job:
         )
 
 
-def split_code(message: str) -> tuple[int | None, str]:
-    """Split a library message such as "4005: The TARGET..." into its code and its text."""
-    code, separator, text = message.partition(": ")
-    return (int(code), text) if separator and code.isdecimal() else (None, message)
+def _stage(message: str) -> Stage | None:
+    """Read the progress code from the library log."""
+    code, separator, _ = message.partition(": ")
+    return STAGES.get(int(code)) if separator and code.isdecimal() else None
 
 
 class JobManager:
@@ -886,19 +886,19 @@ class JobManager:
         except (EOFError, OSError):
             # Windows reports a closed pipe end with an error instead of EOF
             return False
-        code, text = split_code(value) if kind in ("stage", "error") else (None, value)
         with self._lock:
             if kind == "reference" and isinstance(owner, Job):
                 owner.reference = next((file for file in owner.references if file.path == value), None)
             elif kind == "stage":
-                if code in STAGES and isinstance(owner, Item):
-                    owner.stage = STAGES[code]
+                if isinstance(owner, Item) and (stage := _stage(value)) is not None:
+                    owner.stage = stage
             elif kind == "measured" and isinstance(owner, Details):
                 owner.outcome, owner.reported = value, kind
             elif kind == "nograph" and isinstance(owner, Item):
                 owner.unreported = value
             else:
-                owner.reported, owner.code, owner.text = kind, code, text
+                owner.reported = kind
+                owner.code, owner.text = value if kind == "error" else (None, value)
         return True
 
     def _stopped(self, job: Job) -> bool:

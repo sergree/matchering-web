@@ -80,13 +80,13 @@ def done_without_files(task, sender):
 
 
 def error_then_die(task, sender):
-    sender.send(("error", "4005: The TARGET and REFERENCE files are the same. They must be different"))
+    sender.send(("error", (4005, "The TARGET and REFERENCE files are the same. They must be different")))
     sender.close()
     os._exit(1)
 
 
 def error_without_code(task, sender):
-    sender.send(("error", "The worker is unhappy, and that is all it says"))
+    sender.send(("error", (None, "The worker is unhappy, and that is all it says")))
     sender.close()
 '''
 # Stand-ins for a job with several mixes. A worker for mixes tells them apart by the folder of its outputs,
@@ -139,7 +139,7 @@ def hold_second(task, sender):
 
 def fail_second(task, sender):
     if second(task):
-        sender.send(("error", "4005: " + SAME))
+        sender.send(("error", (4005, SAME)))
         sender.close()
         return
     finish(task, sender)
@@ -242,7 +242,7 @@ def hold_second_reference(task, sender):
 def fail_second_reference(task, sender):
     for path in task.references:
         sender.send(("reference", path))
-    sender.send(("error", "4109: " + SILENT))
+    sender.send(("error", (4109, SILENT)))
     sender.close()
 
 
@@ -750,7 +750,7 @@ class Api:
 
 def library_message(code: int) -> str:
     """The text that the library sends with one of its error codes."""
-    return str(mg.ModuleError(mg.Code(code))).split(": ", 1)[1]
+    return mg.ModuleError(mg.Code(code)).message
 
 
 def serve(folder: Path, **limits: int) -> Generator[Server, None, None]:

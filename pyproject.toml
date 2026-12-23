@@ -46,9 +46,9 @@ dev = [
 
 # Use the same revision for all three packages until Matchering 2.1.0 ships on PyPI
 [tool.uv.sources]
-matchering = { git = "https://github.com/sergree/matchering", rev = "50a922918c7e5dcf3d1e271e2505917644b8fd19" }
-matchering-lowess = { git = "https://github.com/sergree/matchering", rev = "50a922918c7e5dcf3d1e271e2505917644b8fd19", subdirectory = "packages/matchering-lowess" }
-matchering-resampler = { git = "https://github.com/sergree/matchering", rev = "50a922918c7e5dcf3d1e271e2505917644b8fd19", subdirectory = "packages/matchering-resampler" }
+matchering = { git = "https://github.com/sergree/matchering", rev = "5e3786902137919a8bd419275ac3cb472b91865b" }
+matchering-lowess = { git = "https://github.com/sergree/matchering", rev = "5e3786902137919a8bd419275ac3cb472b91865b", subdirectory = "packages/matchering-lowess" }
+matchering-resampler = { git = "https://github.com/sergree/matchering", rev = "5e3786902137919a8bd419275ac3cb472b91865b", subdirectory = "packages/matchering-resampler" }
 
 [tool.ruff]
 line-length = 120

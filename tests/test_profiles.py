@@ -72,7 +72,10 @@ def test_a_profile_is_read_by_the_library_before_it_gets_an_id(server: Server) -
 
 def test_a_damaged_or_mismatched_profile_is_refused_with_the_words_of_the_library(server: Server) -> None:
     data = profile_bytes_of([stereo(1, 2), stereo(2, 3)])
+    odd = json.loads(data)
+    odd["references"][1]["match_rms"] = 1e-200
     cases = [
+        ("odd.mgprofile", json.dumps(odd).encode(), 422, "4107", DAMAGED),
         ("broken.mgprofile", b'{"format_version": 1, ', 422, "4107", DAMAGED),
         ("empty.mgprofile", b"", 422, "4107", DAMAGED),
         ("no-references.mgprofile", changed_profile(data, references=[]), 422, "4107", DAMAGED),
