@@ -9,6 +9,7 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Literal, cast
 from urllib.parse import quote, urlsplit
 
@@ -16,7 +17,8 @@ import matchering as mg
 from fastapi import Cookie, FastAPI, File, Header, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
@@ -497,6 +499,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         job = _job(request, token, job_id)
         jobs.cancel(job)
         return jobs.status(job)
+
+    @app.get("/ui.json", include_in_schema=False)
+    async def ui_info() -> JSONResponse:
+        return JSONResponse(
+            {"core": mg.__version__, "web": __version__, "max_files": settings.max_files},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    static = Path(__file__).with_name("static")
+    if (static / "index.html").is_file():
+
+        @app.get("/", include_in_schema=False)
+        async def home() -> FileResponse:
+            return FileResponse(
+                static / "index.html",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Content-Security-Policy": "default-src 'self'; base-uri 'none'; object-src 'none'; "
+                    "frame-ancestors 'none'; form-action 'none'",
+                    "Referrer-Policy": "no-referrer",
+                },
+            )
+
+        app.mount("/", StaticFiles(directory=static), name="ui")
 
     return app
 
