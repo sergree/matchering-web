@@ -94,7 +94,7 @@ def master(task: Task, sender: "PipeEnd") -> None:
             preview_result=mg.pcm16(task.preview_result, dither=task.dither),
         )
     except mg.ModuleError as error:
-        sender.send(("error", str(error)))
+        sender.send(("error", (error.code.value, error.message)))
     except Exception:
         sender.send(("crash", traceback.format_exc()))
     else:
@@ -126,7 +126,7 @@ def analyze(task: Analysis, sender: "PipeEnd") -> None:
         shared = replace(profiles[0], analyses=tuple(analysis for profile in profiles for analysis in profile.analyses))
         shared.save(task.profile)
     except mg.ModuleError as error:
-        sender.send(("error", str(error)))
+        sender.send(("error", (error.code.value, error.message)))
     except Exception:
         sender.send(("crash", traceback.format_exc()))
     else:

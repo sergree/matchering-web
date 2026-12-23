@@ -15,7 +15,6 @@ LIBRARY = mg.Config()
 # The server cannot accept a longer track than the library masters
 LONGEST_TRACK_SEC = int(LIBRARY.max_length)
 INTERNAL_RATE = LIBRARY.internal_sample_rate
-FFT_SIZE = LIBRARY.fft_size
 PREVIEW_FRAMES = LIBRARY.preview_size
 # What one analyzed reference takes in a profile at the very most: two spectra of fft_size / 2 + 1 numbers,
 # each written with at most 24 characters, and a separator

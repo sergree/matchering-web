@@ -3,7 +3,6 @@
 
 """Jobs and reference profiles: a job that takes one, the one a job gives out, and what they may not do."""
 
-import json
 from pathlib import Path
 from types import ModuleType
 
@@ -25,7 +24,9 @@ from .helpers import (
     processes_of,
     profile_bytes,
     profile_bytes_of,
+    render,
     serve,
+    signal_of,
     twins,
     wav_bytes,
 )
@@ -163,19 +164,16 @@ def test_the_profile_of_an_album_is_what_the_library_makes_and_masters_the_same(
         assert_download(stranger.client.get(item[kind]), expected, kind)
 
 
-def test_an_error_of_the_profile_that_only_mastering_finds_fails_the_mix_with_the_code_of_the_library(
-    server: Server,
-) -> None:
+def test_error_4107_during_mastering_affects_only_the_current_mix(server: Server) -> None:
     api = server.api
-    # A level that the library accepts when it reads the profile, and refuses when it masters with it
-    odd = json.loads(profile_bytes_of([stereo(3, 2)]))
-    odd["references"][0]["match_rms"] = 1e-200
-    profile = api.upload("odd.mgprofile", json.dumps(odd).encode())
-    assert profile["reference_count"] == 1
-    target = api.upload("mix.wav", stereo(1, 3))
-    status = api.settled(api.start(target, profile=profile)["job_id"])
-    assert status["state"] == "failed" and "profile" not in status
+    profile = api.upload("valid.mgprofile", profile_bytes())
+    # Squaring these samples overflows even though the shared profile is valid
+    bad = api.upload("extreme.wav", render(signal_of(1, seed=1, channels=2) * 1e200, "DOUBLE"))
+    good = api.upload("valid.wav", stereo(1, 3))
+    status = api.settled(api.start([bad, good], profile=profile)["job_id"])
+    assert status["state"] == "partial"
     assert status["items"][0]["error"] == {"code": 4107, "message": library_message(4107)}
+    assert status["items"][1]["state"] == "done"
 
 
 def test_the_room_a_job_needs_covers_the_shared_profile(server: Server) -> None:

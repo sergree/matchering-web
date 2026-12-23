@@ -13,7 +13,6 @@ from threading import Barrier
 from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
-import matchering as mg
 import pytest
 from fastapi.testclient import TestClient
 
@@ -167,7 +166,7 @@ def test_messages_that_the_worker_left_in_the_pipe_are_read() -> None:
     gone, writer = context.Pipe(duplex=False)
     writer.close()
     sender.send(("stage", "2003: Loading and analysis"))
-    sender.send(("error", str(mg.ModuleError(mg.Code.ERROR_TARGET_EQUALS_REFERENCE))))
+    sender.send(("error", (4005, library_message(4005))))
     sender.close()
     nothing: Any = cast("Any", None)
     item = Item(nothing, nothing)
