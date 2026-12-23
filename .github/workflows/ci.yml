@@ -17,10 +17,21 @@ defaults:
 
 jobs:
   python:
-    name: Ruff, ty, and the built wheel
+    name: Web UI, Ruff, ty, and the built wheel
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Test and build the web interface
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          npm run build
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
@@ -38,4 +49,5 @@ jobs:
             "$PWD/.venv/lib/"*) echo "imported from $location" ;;
             *) echo "::error::matchering_web came from $location, not from the installed wheel"; exit 1 ;;
           esac
+          test -f "$(dirname "$location")/static/index.html"
           uv run --no-sync pytest
