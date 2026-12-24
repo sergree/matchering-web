@@ -252,7 +252,7 @@ wheels = [
 [[package]]
 name = "matchering"
 version = "2.1.0.dev0"
-source = { git = "https://github.com/sergree/matchering?rev=5e3786902137919a8bd419275ac3cb472b91865b#5e3786902137919a8bd419275ac3cb472b91865b" }
+source = { git = "https://github.com/sergree/matchering?rev=c5b382672d282ec64075d1ebd93c470552208006#c5b382672d282ec64075d1ebd93c470552208006" }
 dependencies = [
     { name = "matchering-lowess" },
     { name = "matchering-resampler" },
@@ -267,7 +267,7 @@ dependencies = [
 [[package]]
 name = "matchering-lowess"
 version = "0.1.0"
-source = { git = "https://github.com/sergree/matchering?subdirectory=packages%2Fmatchering-lowess&rev=5e3786902137919a8bd419275ac3cb472b91865b#5e3786902137919a8bd419275ac3cb472b91865b" }
+source = { git = "https://github.com/sergree/matchering?subdirectory=packages%2Fmatchering-lowess&rev=c5b382672d282ec64075d1ebd93c470552208006#c5b382672d282ec64075d1ebd93c470552208006" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -278,7 +278,7 @@ dependencies = [
 [[package]]
 name = "matchering-resampler"
 version = "0.1.0"
-source = { git = "https://github.com/sergree/matchering?subdirectory=packages%2Fmatchering-resampler&rev=5e3786902137919a8bd419275ac3cb472b91865b#5e3786902137919a8bd419275ac3cb472b91865b" }
+source = { git = "https://github.com/sergree/matchering?subdirectory=packages%2Fmatchering-resampler&rev=c5b382672d282ec64075d1ebd93c470552208006#c5b382672d282ec64075d1ebd93c470552208006" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -311,7 +311,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.168.4" },
-    { name = "matchering", git = "https://github.com/sergree/matchering?rev=5e3786902137919a8bd419275ac3cb472b91865b" },
+    { name = "matchering", git = "https://github.com/sergree/matchering?rev=c5b382672d282ec64075d1ebd93c470552208006" },
     { name = "pydantic", specifier = ">=2.9.0" },
     { name = "python-multipart", specifier = ">=0.0.37" },
     { name = "soundfile", specifier = ">=0.11.0" },
