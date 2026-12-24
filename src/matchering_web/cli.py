@@ -88,7 +88,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sock.close()
         return _fail(f"The data directory cannot be used: {error}")
     try:
-        app = create_app(replace(settings, data_dir=folder))
+        app = create_app(replace(settings, data_dir=folder), installation="python")
         address = f"http://{HOST}:{port}/"
         # One server, whatever WEB_CONCURRENCY says. Uvicorn gets no log setup of its own, so it reports through
         # the application: that shows warnings and errors, and no line per request.

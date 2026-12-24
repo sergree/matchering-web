@@ -478,7 +478,7 @@ class LocalOnly:
         await self.app(scope, receive, send)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, installation: Literal["python", "docker"] | None = None) -> FastAPI:
     """Build the server, by default from the MGW_ environment variables."""
     settings = settings if settings is not None else Settings.from_env()
     logging.basicConfig(format=LOG_FORMAT)
@@ -823,7 +823,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/ui.json", include_in_schema=False)
     async def ui_info() -> JSONResponse:
         return JSONResponse(
-            {"core": mg.__version__, "web": __version__, "max_files": settings.max_files},
+            {"core": mg.__version__, "web": __version__, "max_files": settings.max_files, "installation": installation},
             headers={"Cache-Control": "no-store"},
         )
 
@@ -838,7 +838,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 headers={
                     "Cache-Control": "no-cache",
                     "Content-Security-Policy": "default-src 'self'; base-uri 'none'; object-src 'none'; "
-                    "frame-ancestors 'none'; form-action 'none'",
+                    "frame-ancestors 'none'; form-action 'none'; "
+                    "connect-src 'self' https://api.github.com/repos/sergree/matchering-web/releases/latest",
                     "Referrer-Policy": "no-referrer",
                 },
             )

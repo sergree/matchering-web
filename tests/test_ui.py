@@ -16,7 +16,12 @@ from .helpers import Server
 
 def test_ui_reads_the_installed_versions_and_file_limit(server: Server) -> None:
     response = server.client.get("/ui.json")
-    assert response.json() == {"core": version("matchering"), "web": version("matchering-web"), "max_files": 8}
+    assert response.json() == {
+        "core": version("matchering"),
+        "web": version("matchering-web"),
+        "max_files": 8,
+        "installation": None,
+    }
     assert response.headers["cache-control"] == "no-store"
 
 
@@ -27,6 +32,11 @@ def test_built_ui_and_its_assets_are_available_locally(server: Server) -> None:
     assert home.status_code == 200 and '<html lang="en">' in home.text
     assert "default-src 'self'" in home.headers["content-security-policy"]
     assert "frame-ancestors 'none'" in home.headers["content-security-policy"]
+    directives = home.headers["content-security-policy"].split("; ")
+    assert [rule for rule in directives if rule.startswith("connect-src")] == [
+        "connect-src 'self' https://api.github.com/repos/sergree/matchering-web/releases/latest"
+    ]
+    assert home.headers["referrer-policy"] == "no-referrer"
     index = server.client.get("/index.html")
     assert index.status_code == 200 and index.content == home.content
     for header in ("content-security-policy", "referrer-policy", "cache-control"):

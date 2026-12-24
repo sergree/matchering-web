@@ -14,6 +14,7 @@ import { Results } from "./Results"
 import { remember, restore } from "./session"
 import type { Keep } from "./session"
 import { changeScreen } from "./transition"
+import { checkForUpdates, updateGuide } from "./updates"
 import s from "./App.module.css"
 
 function Help() {
@@ -34,6 +35,52 @@ function Help() {
         </a>
       </nav>
     </Dialog>
+  )
+}
+
+function Updates({ versions }: { versions: Versions }) {
+  const [result, setResult] = useState<"checking" | "current" | "failed" | { version: string }>("checking")
+  const pending = useRef(false)
+  const available = typeof result === "object"
+
+  async function check() {
+    if (pending.current) return
+    pending.current = true
+    setResult("checking")
+    try {
+      const version = await checkForUpdates(versions.web)
+      setResult(version ? { version } : "current")
+    } catch {
+      setResult("failed")
+    } finally {
+      pending.current = false
+    }
+  }
+
+  return (
+    <div className={s.versions}>
+      Core {versions.core} · Web {versions.web}
+      <Dialog label="Check for updates" title="Web updates" className={s.check}
+        trigger={<Icon name="refresh" />} onOpen={check}>
+        <p role="status">
+          {result === "checking" && <><Icon name="refresh" /> Checking GitHub…</>}
+          {result === "current" && "You're up to date."}
+          {result === "failed" && "Couldn't check for updates."}
+          {available && <><strong>Web {result.version}</strong> is available.</>}
+        </p>
+        <div className={s.updateGuide} inert={!available && result !== "failed"}>
+          <div>
+            {available && <p>You're using Web {versions.web}. Save your masters before restarting the app.</p>}
+            <nav>
+              <a href={updateGuide(versions.installation)} target="_blank" rel="noreferrer">
+                How to update <span aria-hidden="true">↗</span>
+              </a>
+              {result === "failed" && <button type="button" onClick={check}>Try again</button>}
+            </nav>
+          </div>
+        </div>
+      </Dialog>
+    </div>
   )
 }
 
@@ -83,14 +130,7 @@ function App() {
   return (
     <>
       <header className={s.top}>
-        <div className={s.mark}>
-          <svg width="32" height="23" viewBox="0 0 32 23" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <rect x="1.5" y="2" width="29" height="19" rx="3" />
-            <rect x="6" y="6" width="20" height="7" rx="3.5" />
-            <path d="m6 21 2-4h16l2 4" /><circle cx="10" cy="9.5" r=".75" /><circle cx="22" cy="9.5" r=".75" />
-          </svg>
-          Web
-        </div>
+        <div className={s.mark}>Web</div>
         <a href="https://github.com/sergree/matchering" target="_blank" rel="noreferrer"
           className={s.github} aria-label="Matchering on GitHub">
           GitHub <span aria-hidden="true">&#8599;</span>
@@ -109,7 +149,7 @@ function App() {
       </main>
       <footer className={s.bottom}>
         <span>by <a href="https://github.com/sergree" target="_blank" rel="noreferrer">Sergree</a></span>
-        {versions && <span>Core {versions.core} · Web {versions.web}</span>}
+        {versions && <Updates versions={versions} />}
       </footer>
     </>
   )
