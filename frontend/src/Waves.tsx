@@ -20,22 +20,26 @@ function draw(canvas: HTMLCanvasElement) {
     return seed / 2147483647
   }
   ctx.globalCompositeOperation = "lighter"
+  // On phones, keep the folds in proportion to the width of the wordmark.
+  const narrow = w < 780
+  const length = narrow ? w * .53 : w / 2 - 80
+  const wave = narrow ? Math.min(.55, .24 * w / h) : Math.min(1, w / 870 + .1)
+  const lines = narrow ? 52 : 80
+  const dots = narrow ? 12 : 21
   for (const right of [false, true]) {
     ctx.save()
     if (right) {
       ctx.translate(w, 0)
       ctx.scale(-1, 1)
     }
-    const length = w / 2 - Math.min(w * .345, 160) + Math.min(w * .15, 80)
-    const wave = Math.min(1, w / 870 + .1)
     const gradient = ctx.createLinearGradient(0, 0, length, 0)
     const color = right ? "161,192,226" : "255,191,34"
     for (const [stop, alpha] of [[0, .65], [.35, 1], [.6, .48], [.81, .08], [1, 0]]) {
       gradient.addColorStop(stop, "rgba(" + color + "," + alpha + ")")
     }
     ctx.strokeStyle = ctx.fillStyle = gradient
-    for (let i = 0; i < 80; i++) {
-      const t = i / 79
+    for (let i = 0; i < lines; i++) {
+      const t = i / (lines - 1)
       const amp = (.62 + .38 * Math.sin(t * Math.PI)) * wave
       const twist = (right ? -.5 : 0) + 2.45 * t
       const y = (x: number) => h * (right ? .48 : .46) + h * amp * (
@@ -46,9 +50,9 @@ function draw(canvas: HTMLCanvasElement) {
       ctx.lineWidth = i % 11 === 0 ? 1.1 : .65
       ctx.globalAlpha = i % 11 === 0 ? .52 : .24
       ctx.beginPath()
-      for (let x = 0; x <= length; x += 2) ctx.lineTo(x, y(x / length))
+      for (let x = 0; x <= length; x += narrow ? 1 : 2) ctx.lineTo(x, y(x / length))
       ctx.stroke()
-      for (let n = 0; n < 21; n++) {
+      for (let n = 0; n < dots; n++) {
         const x = random()
         const radius = random() ** 3 * 1.5 + .25
         ctx.globalAlpha = random() * .68

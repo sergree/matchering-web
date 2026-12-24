@@ -144,8 +144,10 @@ def test_every_mix_gets_the_settings_and_sounds_like_a_direct_call(
         master_directly(tmp_path / f"direct-{number}", data, references, settings)
         for number, (_, data) in enumerate(mixes)
     ]
+    # The second mix needs resampling regardless of the export settings
+    assert [item.get("warnings") for item in status["items"]] == [None, [3003]]
     for item, (name, _), (files, graph) in zip(status["items"], mixes, direct, strict=True):
-        assert item["state"] == "done" and set(item) == {"target_id", "state", GRAPH, *kinds}
+        assert item["state"] == "done" and set(item) - {"warnings"} == {"target_id", "state", GRAPH, *kinds}
         for kind in kinds:
             assert_download(client.get(item[kind]), files[kind], kind)
         response = client.get(item[GRAPH])

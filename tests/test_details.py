@@ -91,7 +91,7 @@ def test_nothing_is_measured_or_analyzed_while_details_are_closed(server: Server
 def test_details_of_a_pair_measure_the_mix_and_the_master_and_make_the_profile(server: Server, tmp_path: Path) -> None:
     api, client = server.api, server.client
     mix, reference = stereo(1, 4), stereo(2, 4)
-    target, ref = api.upload("mix.wav", mix), api.upload("reference.wav", reference)
+    target, ref = api.upload("mix.wav", mix), api.upload("Orbit.Live.wav", reference)
     job_id = api.start(target, ref)["job_id"]
     before = api.settled(job_id)
     [item] = before["items"]
@@ -125,6 +125,7 @@ def test_details_of_a_pair_measure_the_mix_and_the_master_and_make_the_profile(s
     # The profile is the one that the library makes of the reference. A new session masters the same mix with it.
     profile = client.get(after["profile"])
     assert_download(profile, profile.content, "profile", "application/json")
+    assert profile.headers["content-disposition"].endswith("filename*=utf-8''Orbit.Live.mgprofile")
     assert profile.content == profile_bytes_of([reference])
     stranger = Api(TestClient(server.app, base_url=BASE))
     given, fresh = stranger.upload("given.mgprofile", profile.content), stranger.upload("mix.wav", mix)

@@ -2,19 +2,22 @@
 // GPLv3, see LICENSE for more details.
 
 import { useState } from "react"
+import type { ReactNode } from "react"
+import { defaults } from "./api"
+import { Details } from "./Details"
+import { Dialog } from "./Dialog"
 import { Cassette } from "./Cassette"
 import { Icon } from "./Icon"
 import { Player } from "./Player"
-import { count, finished, issues, progress } from "./status"
-import type { Job, Side, Ticket } from "./api"
+import { count, finished, issues, progress, trackNotes } from "./status"
+import type { Job, Settings, Ticket } from "./api"
+import type { Keep } from "./session"
 import { useJob } from "./useJob"
 import s from "./App.module.css"
 
-export type Keep = Side | "both" | "none" | "expired"
-
 interface Props {
   ticket: Ticket
-  edit: (keep: Keep) => void
+  edit: (keep: Keep, applied: Settings) => void
 }
 
 function DownloadTime({ expires }: { expires: string }) {
@@ -25,55 +28,91 @@ function DownloadTime({ expires }: { expires: string }) {
   return <p className={s.expiry}>Download links work until <time dateTime={expires}>{day}{time}</time>.</p>
 }
 
-function Downloads({ ticket, job }: { ticket: Ticket; job: Job }) {
+type DownloadProps = {
+  ticket: Ticket
+  job: Job
+  refresh: () => void
+  children: ReactNode
+}
+
+function Downloads({ ticket, job, refresh, children }: DownloadProps) {
+  const [expanded, setExpanded] = useState(false)
   const [picked, setPicked] = useState("")
   const mixes = ticket.tracks.filter(t => t.side === "mix")
   const ready = job.items.filter(t => t.state === "done")
   const current = ready.find(t => t.target_id === picked) ?? ready[0]
-  if (!current) return null
+  if (!current) return children
+  const hasNotes = ready.some(item => item.warnings?.length)
+  const notes = trackNotes(current.warnings)
   const label = (id: string) => {
     const index = mixes.findIndex(t => t.id === id)
     return (mixes.length > 1 ? (index + 1) + ". " : "") + mixes[index].name
   }
 
   return (
-    <div className={s.downloads}>
-      {ready.length === 1 ? (
-        <h2 title={label(current.target_id)}><bdi>{label(current.target_id)}</bdi></h2>
-      ) : (
-        <label className={s.pick}>Preview
-          <select value={current.target_id} onChange={event => setPicked(event.target.value)}>
-            {ready.map(item => <option key={item.target_id} value={item.target_id}>{label(item.target_id)}</option>)}
-          </select>
-        </label>
-      )}
-      {current.preview_target && current.preview_result && (
-        <Player key={current.target_id} original={current.preview_target} master={current.preview_result} />
-      )}
-      <div className={s.exports}>
-        {job.zip && (
-          <a className={s.zip} href={job.zip} download>
-            <Icon name="download" />Download {count(ready.length, "master")} (.zip)
-          </a>
+    <div className={s.workspace} data-expanded={expanded}>
+      <div className={s.downloads} data-album={mixes.length > 1}>
+        <div className={s.track} data-notes={hasNotes}>
+          {ready.length === 1 ? (
+            <h2 title={label(current.target_id)}><bdi>{label(current.target_id)}</bdi></h2>
+          ) : (
+            <label className={s.pick}>Preview
+              <select value={current.target_id} onChange={event => setPicked(event.target.value)}>
+                {ready.map(item => <option key={item.target_id} value={item.target_id}>{label(item.target_id)}</option>)}
+              </select>
+            </label>
+          )}
+          {hasNotes && (
+            <Dialog label="Track notes" className={notes?.info ? s.info : s.notice} inert={!notes}
+              trigger={<><Icon name="notice" /><Icon name="info" /></>}>
+              <div className={s.file}><bdi>{label(current.target_id)}</bdi></div>
+              {notes?.entries.map(note => <p key={note.title}><strong>{note.title}</strong><br />{note.text}</p>)}
+            </Dialog>
+          )}
+        </div>
+        {current.preview_target && current.preview_result && (
+          <Player original={current.preview_target} master={current.preview_result} />
         )}
         <div className={s.wav}>
           <a className={s.primary} href={current.wav16} download><Icon name="download" />16-bit WAV</a>
           <a className={s.primary} href={current.wav24} download><Icon name="download" />24-bit WAV</a>
+          {current.wav32 && <a className={s.primary} href={current.wav32} download><Icon name="download" />32-bit float</a>}
+        </div>
+        <div className={s.tools}>
+          {job.zip && (
+            <a className={s.zip} href={job.zip} download>
+              <Icon name="download" />Download {count(ready.length, "master")} (.zip)
+            </a>
+          )}
+          <button className={s.link} aria-expanded={expanded} aria-controls="details"
+            onClick={() => setExpanded(!expanded)}>
+            <Icon name="graph" /> Details <Icon name="down" />
+          </button>
+        </div>
+        {job.expires_at && <DownloadTime expires={job.expires_at} />}
+      </div>
+      <div id="details" className={s.drawer} inert={!expanded}>
+        <div>
+          <Details key={current.target_id} open={expanded} jobId={ticket.jobId} item={current}
+            eqOff={job.settings?.eq_strength === 0} profile={job.profile}
+            imported={ticket.tracks.some(t => t.referenceCount !== undefined)} refresh={refresh} />
         </div>
       </div>
-      {job.expires_at && <DownloadTime expires={job.expires_at} />}
+      {children}
     </div>
   )
 }
 
-export function Results({ ticket, edit }: Props) {
+export function Results({ ticket, edit: onEdit }: Props) {
   const { job, expired, offline, retry, stopping, cancel, cancelError } = useJob(ticket.jobId)
+  const edit = (keep: Keep) => onEdit(keep, job?.settings ?? ticket.settings ?? defaults)
   const [again, setAgain] = useState(false)
   const name = (id?: string) => ticket.tracks.find(track => track.id === id)?.name
   const done = job && finished(job)
   const ready = job?.items.filter(t => t.state === "done").length ?? 0
   const current = job?.items.find(t => t.state === "running")
   const reference = job?.stage === "analyzing"
+  const file = name(reference ? job?.reference_id : current?.target_id)
   const title = job?.state === "cancelled" ? "Mastering cancelled."
     : job?.state === "failed" ? "Could not finish mastering."
     : ready === 1 ? "Your master is ready." : count(ready, "master") + " are ready."
@@ -93,7 +132,7 @@ export function Results({ ticket, edit }: Props) {
           {!ready && <Cassette tracks={ticket.tracks.map(t => ({ ...t, key: t.id }))} spinning={job?.state === "running"} />}
           <div className={s.progress} data-preview={ready > 0}>
             <h2 role="status">{job ? progress(job) : "Getting job status..."}</h2>
-            <p><bdi>{name(reference ? job?.reference_id : current?.target_id)}</bdi></p>
+            <p title={file}><bdi>{file}</bdi></p>
             {job && job.stage !== "packaging" && (
               <button className={s.link} disabled={stopping || job.state === "cancelling"} onClick={cancel}>
                 {stopping || job.state === "cancelling" ? "Cancelling..." : "Cancel"}
@@ -116,25 +155,28 @@ export function Results({ ticket, edit }: Props) {
           ))}
         </div>
       )}
-      {job && <Downloads ticket={ticket} job={job} />}
-      {done && (
-        <div className={s.again}>
-          {job.state !== "done" && (
-            <button className={ready ? s.link : s.primary} onClick={() => edit("both")}>Edit tracks</button>
-          )}
-          <button className={s.link} aria-expanded={again} onClick={() => setAgain(!again)}>
-            Master another <Icon name="down" />
-          </button>
-          {again && <div className={s.choices}>
-            <button onClick={() => edit("reference")}>Keep references</button>
-            <button onClick={() => edit("mix")}>Keep mixes</button>
-            <button onClick={() => edit("none")}>Start fresh</button>
-          </div>}
-          {ready > 0 && <a className={s.star} href="https://github.com/sergree/matchering" target="_blank" rel="noreferrer">
-            <Icon name="star" /> Star on GitHub
-          </a>}
-        </div>
-      )}
+      {job && <Downloads ticket={ticket} job={job} refresh={retry}>
+        {done && (
+          <div className={s.again}>
+            {job.state !== "done" && (
+              <button className={ready ? s.link : s.primary} onClick={() => edit("both")}>Edit tracks</button>
+            )}
+            <button className={s.link} aria-expanded={again} aria-controls="choices" onClick={() => setAgain(!again)}>
+              Master another <Icon name="down" />
+            </button>
+            <div id="choices" className={s.choices} inert={!again}>
+              <div>
+                <button onClick={() => edit("reference")}>Keep references</button>
+                <button onClick={() => edit("mix")}>Keep mixes</button>
+                <button onClick={() => edit("none")}>Start fresh</button>
+              </div>
+            </div>
+            {ready > 0 && <a className={s.star} href="https://github.com/sergree/matchering" target="_blank" rel="noreferrer">
+              <Icon name="star" /> Star on GitHub
+            </a>}
+          </div>
+        )}
+      </Downloads>}
     </>
   )
 }

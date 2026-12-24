@@ -16,7 +16,7 @@ import soundfile as sf
 from matchering_web.app import API
 from matchering_web.worker import Task, master
 
-from .helpers import OUTPUTS, RATE, Server, processes_of, wav_bytes
+from .helpers import OUTPUTS, RATE, Server, processes_of, render, signal_of, wav_bytes
 
 if TYPE_CHECKING:
     from matchering_web.worker import PipeEnd
@@ -55,7 +55,8 @@ def assert_same_audio(sent: bytes, expected: bytes) -> None:
 def test_two_mixes_mastered_with_one_uploaded_reference(server: Server, tmp_path: Path) -> None:
     api, client, clock = server.api, server.client, server.clock
     mix = wav_bytes(4, seed=1, channels=2)
-    other, reference = wav_bytes(3, seed=2, channels=2), wav_bytes(4, seed=3, channels=2)
+    clipped = render(3 * signal_of(3, seed=2, channels=2))
+    reference = wav_bytes(4, seed=3, channels=2)
     # Equal names must not mix the files up
     first, ref = api.upload("track.wav", mix), api.upload("track.wav", reference)
     assert first == {
@@ -73,7 +74,7 @@ def test_two_mixes_mastered_with_one_uploaded_reference(server: Server, tmp_path
     # An upload starts no job
     assert len(server.app.state.jobs) == 0 and not list(server.data.joinpath("jobs").iterdir())
 
-    for key, source, target in (("first", mix, first), ("second", other, api.upload("other.wav", other))):
+    for key, source, target in (("first", mix, first), ("second", clipped, api.upload("other.wav", clipped))):
         with processes_of(server) as started:
             accepted = api.start(target["file_id"], ref["file_id"], key)
             assert accepted["state"] in ("queued", "running")
@@ -84,6 +85,7 @@ def test_two_mixes_mastered_with_one_uploaded_reference(server: Server, tmp_path
         assert datetime.fromisoformat(status["expires_at"]) == datetime.fromtimestamp(clock.now + 600, UTC)
         [item] = status["items"]
         assert item["target_id"] == target["file_id"] and item["state"] == "done"
+        assert item.get("warnings") == (None if target == first else [3001])
         assert not {"stage", "error"} & item.keys()
         # One mix makes no archive
         assert not {"zip", "error", "stage"} & status.keys()

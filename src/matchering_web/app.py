@@ -16,7 +16,7 @@ from typing import Annotated, Any, BinaryIO, Literal, cast
 from urllib.parse import quote, urlsplit
 
 import matchering as mg
-from fastapi import Cookie, FastAPI, File, Header, Request, UploadFile
+from fastapi import Body, Cookie, FastAPI, File, Header, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import http_exception_handler
@@ -267,6 +267,12 @@ class Item(BaseModel):
     state: ItemState
     stage: Stage | None = Field(default=None, description="Stage the library is in; only while the mix runs")
     error: ItemError | None = Field(default=None, description="Only when the state is failed")
+    warnings: list[int] | None = Field(
+        default=None,
+        description="Distinct warning codes for this mix. Only present on a finished master with one or more warnings.",
+        min_length=1,
+        json_schema_extra={"uniqueItems": True},
+    )
     wav16: str | None = Field(default=None, description="Link to the 16-bit WAV master")
     wav24: str | None = Field(default=None, description="Link to the 24-bit WAV master")
     wav32: str | None = Field(
@@ -372,7 +378,7 @@ STATUS_EXAMPLES = {
         stage="mastering",
         settings=_SETTINGS,
         items=[
-            {"target_id": "mix1", "state": "done", **_links("j1", 1)},
+            {"target_id": "mix1", "state": "done", "warnings": [3001, 3005], **_links("j1", 1)},
             {"target_id": "mix2", "state": "running", "stage": "matching_eq"},
             {"target_id": "mix3", "state": "queued"},
         ],
@@ -601,6 +607,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return FileInfo(file_id=record.file_id, name=record.name, size=record.size, **asdict(record.meta))
 
     @app.post(
+        f"{FILES}/check",
+        summary="Check which uploads can still be used",
+        description=(
+            "Returns the IDs still available in this session, in request order. "
+            "Checking neither starts a job nor extends the lifetime of an upload."
+        ),
+        responses={403: {"model": Error} | FORBIDDEN},
+    )
+    async def check_files(
+        request: Request,
+        file_ids: Annotated[list[str], Body(embed=True, min_length=1, max_length=settings.max_files)],
+        marker: Marker,
+        token: SessionCookie = None,
+    ) -> list[str]:
+        storage, _ = _parts(request)
+        return storage.available(_session(storage, token), file_ids)
+
+    @app.post(
         f"{API}/jobs",
         status_code=202,
         response_model=JobAccepted,
@@ -672,6 +696,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "A running item names the stage of the library, a done item has four links, and a failed item carries "
             "a Matchering error code and message when the library has one. "
             "A done item also links its EQ graph as `report`, and `wav32` when the job asked for a float master. "
+            "Optional `warnings` flag possible clipping (3001), prior limiting (3002), resampling (3003), "
+            "lossy audio (3004) or noise from stereo widening (3005). They do not block downloads. "
             "The answer names the `settings` of the job, and links the reference `profile` once it is ready."
         ),
         responses={
@@ -804,6 +830,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     static = Path(__file__).with_name("static")
     if (static / "index.html").is_file():
 
+        @app.get("/index.html", include_in_schema=False)
         @app.get("/", include_in_schema=False)
         async def home() -> FileResponse:
             return FileResponse(

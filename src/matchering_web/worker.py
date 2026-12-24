@@ -70,7 +70,11 @@ def master(task: Task, sender: "PipeEnd") -> None:
     """Master one mix, save its EQ graph, and report back to the server."""
     import matchering as mg
 
-    mg.log(info_handler=lambda message: sender.send(("stage", message)), show_codes=True)
+    mg.log(
+        info_handler=lambda message: sender.send(("stage", message)),
+        warning_handler=lambda message: sender.send(("warning", message)),
+        show_codes=True,
+    )
     try:
         if task.profile is not None:
             if task.candidates:

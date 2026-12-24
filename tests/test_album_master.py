@@ -145,8 +145,10 @@ def test_three_mixes_and_two_references_give_twelve_wavs_equal_to_direct_calls(s
     expected = [
         master_directly(tmp_path / f"direct-{number}", data, references) for number, (_, data) in enumerate(mixes)
     ]
+    # Only the second mix was resampled. Its two reads must yield a single warning.
+    assert [item.get("warnings") for item in status["items"]] == [None, [3003], None]
     for item, files in zip(status["items"], expected, strict=True):
-        assert item["state"] == "done" and set(item) == {"target_id", "state", "report", *OUTPUTS}
+        assert item["state"] == "done" and set(item) - {"warnings"} == {"target_id", "state", "report", *OUTPUTS}
         for kind in OUTPUTS:
             assert item[kind].startswith(f"{API}/jobs/{status['job_id']}/files/")
             assert_download(client.get(item[kind]), files[kind], kind)

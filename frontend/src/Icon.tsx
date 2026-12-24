@@ -10,10 +10,14 @@ const paths = {
   arrow: "M3 12h18m-7-7 7 7-7 7",
   help: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2c-1 .9-2 1-2 3m0 3v.15",
   star: "m12 2 3 6.7 7 1-5 5 1.3 7-6.3-3.4-6.3 3.4 1.3-7-5-5 7-1Z",
+  sliders: "M3 6h3m4 0h11M3 12h11m4 0h3M3 18h5m4 0h9M6 4v4h4V4ZM14 10v4h4v-4ZM8 16v4h4v-4Z",
+  graph: "M3 18v-5l4-1 3-7 4 14 3-9 4-2",
   down: "m6 9 6 6 6-6",
   play: "M7 4v16l13-8Z",
   pause: "M6 4h3v16H6zM15 4h3v16h-3z",
   warning: "M12 4v10m0 5v.1",
+  notice: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 7v6m0 4v.1",
+  info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 7v.1m0 4V17",
 }
 
 export function Icon({ name }: { name: keyof typeof paths }) {

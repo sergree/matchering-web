@@ -3,14 +3,16 @@
 
 """Jobs and reference profiles: a job that takes one, the one a job gives out, and what they may not do."""
 
+from hashlib import sha256
 from pathlib import Path
 from types import ModuleType
+from urllib.parse import quote, unquote
 
 import matchering as mg
 import pytest
 from fastapi.testclient import TestClient
 
-from matchering_web.storage import PROFILE_NAME, REPORT_BYTES
+from matchering_web.storage import REPORT_BYTES
 
 from .helpers import (
     API,
@@ -125,9 +127,10 @@ def test_the_shared_profile_is_given_out_only_once_a_mix_proves_it(server: Serve
     status = api.settled(job_id)
     assert status["state"] == "done" and status["profile"].startswith(f"{API}/jobs/{job_id}/files/")
     response = server.client.get(status["profile"])
+    name = f"reference-9 + 1 more [{sha256(response.content).hexdigest()[:6]}].mgprofile"
     assert (response.headers["content-type"], response.headers["content-disposition"]) == (
         "application/json",
-        f"attachment; filename=\"{PROFILE_NAME}\"; filename*=utf-8''Matchering%20references.mgprofile",
+        f"attachment; filename=\"{name}\"; filename*=utf-8''{quote(name)}",
     )
     assert response.content == profile_bytes()
     # A job whose references never made a profile has none to give
@@ -145,7 +148,8 @@ def test_the_profile_of_an_album_is_what_the_library_makes_and_masters_the_same(
     assert status["state"] == "done"
     response = client.get(status["profile"])
     assert_download(response, response.content, "profile", "application/json")
-    assert response.headers["content-disposition"].startswith(f'attachment; filename="{PROFILE_NAME}"')
+    name = f"reference-0 + 1 more [{sha256(response.content).hexdigest()[:6]}].mgprofile"
+    assert response.headers["content-disposition"].startswith(f'attachment; filename="{name}"')
     # The very file that the library makes of the same references, which it reads back without a name
     assert response.content == profile_bytes_of(references)
     (tmp_path / "shared.mgprofile").write_bytes(response.content)
@@ -181,10 +185,14 @@ def test_the_room_a_job_needs_covers_the_shared_profile(server: Server) -> None:
     # Six references make a profile far larger than the room to spare that is asked for a graph
     references = [stereo(20 + number, 3) for number in range(6)]
     targets = [api.upload("mix.wav", stereo(1, 3))]
-    refs = [api.upload(f"reference-{number}.wav", data) for number, data in enumerate(references)]
+    refs = [api.upload("音" * 100 + f"{number}.wav", data) for number, data in enumerate(references)]
     status = api.settled(api.start(targets, refs)["job_id"])
     assert status["state"] == "done"
-    profile = server.client.get(status["profile"]).content
+    response = server.client.get(status["profile"])
+    profile = response.content
+    name = unquote(response.headers["content-disposition"].split("filename*=utf-8''")[1])
+    assert name.startswith("音") and name.endswith(f" + 5 more [{sha256(profile).hexdigest()[:6]}].mgprofile")
+    assert len(name.encode()) <= 255
     assert len(profile) > REPORT_BYTES
     folder = server.data / "jobs" / status["job_id"]
     # With one byte less than the job really wrote free above the reserve of the disk, the same job is refused

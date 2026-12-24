@@ -17,6 +17,23 @@ export function count(n: number, noun: Side | "master" | "track") {
   return n + " " + noun + (n === 1 ? "" : noun === "mix" ? "es" : "s")
 }
 
+type NamedFile = { name: string }
+
+export function isProfile(file: NamedFile) {
+  return file.name.toLowerCase().endsWith(".mgprofile")
+}
+
+export function selectionError(side: Side, files: NamedFile[], keptReferences: NamedFile[]) {
+  const profile = files.some(isProfile)
+  if (side === "mix") {
+    return profile ? "Drop the profile on the right and audio on the left." : ""
+  }
+  if (profile && files.length > 1) return "Choose one profile or a set of audio tracks on the right."
+  if (keptReferences.some(isProfile)) return "Replace or remove the current profile first."
+  if (profile && keptReferences.length) return "Remove the current references before adding a profile."
+  return ""
+}
+
 export function finished(job: Job) {
   return ["done", "partial", "failed", "cancelled"].includes(job.state)
 }
@@ -42,11 +59,43 @@ export function issues(job: Job, tracks: Input[]) {
   for (const item of job.items) {
     if (!item.error) continue
     // A single pair takes the direct path, so even reference errors belong to its only item
-    const reference = tracks.length === 2 && Math.floor((item.error.code ?? 0) / 100) === 41
+    const reference = tracks.length === 2 && tracks.every(t => t.referenceCount === undefined) &&
+      Math.floor((item.error.code ?? 0) / 100) === 41
     const file = reference ? tracks.find(t => t.side === "reference")?.name : name(item.target_id)
     errors.push({ file, ...item.error })
   }
   return errors
+}
+
+const notes: Record<number, { title: string; text: string }> = {
+  3001: {
+    title: "Possible clipping",
+    text: "Some peaks in your mix may be clipped. If you hear distortion, try a version with more headroom.",
+  },
+  3002: {
+    title: "Possible limiting",
+    text: "Your mix may already have a limiter on it. If you can, try exporting it without the limiter.",
+  },
+  3003: {
+    title: "Sample rate changed",
+    text: "Matchering resampled your mix for processing. No action needed.",
+  },
+  3004: {
+    title: "Possible lossy compression",
+    text: "If you have the original lossless mix, try using that WAV or FLAC instead.",
+  },
+  3005: {
+    title: "Wider stereo image",
+    text: "Widening can bring out background noise. If you hear it, try lowering EQ strength.",
+  },
+}
+
+export function trackNotes(codes: number[] = []) {
+  if (!codes.length) return
+  return {
+    info: codes.every(code => code === 3003),
+    entries: codes.map(code => notes[code] ?? { title: "Matchering warning " + code, text: "" }),
+  }
 }
 
 export function clock(seconds: number) {

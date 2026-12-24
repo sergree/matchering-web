@@ -1,0 +1,64 @@
+.panel {
+  width: 100%;
+  max-width: 360px;
+  margin: 10px auto;
+  padding: 14px 16px 8px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: linear-gradient(147deg, #293440, #191f26);
+  color: var(--muted);
+  font-size: .875rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+.panel strong, .panel td { color: var(--white); }
+.eq, .reduction strong, .measure table { animation: reveal .2s ease; }
+.loading { animation: reveal .15s ease .12s backwards; }
+@keyframes reveal { from { opacity: 0; } }
+.eq { margin: 0; }
+.eq figcaption, .reduction, .profile, .busy { display: flex; align-items: center; gap: 8px; }
+.eq figcaption strong { margin-right: auto; }
+.eq span { display: flex; align-items: center; gap: 5px; font-size: .82rem; }
+.mid { color: var(--gold); }
+.side { color: #a7d6ff; }
+.eq span::before { content: ""; width: 16px; border-top: 2px solid; }
+.eq span.side::before { border-top-style: dashed; }
+.eq svg { display: block; width: 100%; margin-top: 6px; }
+.loading::after { content: ""; display: block; aspect-ratio: 342 / 124; margin-top: 6px; }
+.eq text { font-size: 13px; fill: var(--muted); }
+.eq line { stroke: var(--border); }
+.eq path { stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linejoin: round; }
+.reduction { justify-content: space-between; margin-block: 6px 8px; }
+.measure {
+  --row: 1.5rem;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  display: grid;
+  align-items: center;
+}
+.busy { justify-content: center; min-height: calc(3 * var(--row)); }
+.busy::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: var(--gold);
+  mask: url("./assets/reel.svg") center / contain no-repeat;
+  animation: turn 1.5s linear infinite;
+}
+[inert] .busy::before { animation: none; }
+@keyframes turn { to { transform: rotate(360deg); } }
+.panel table { width: 100%; border-collapse: collapse; text-align: right; }
+.panel th { font-weight: 400; }
+.panel tbody th { text-align: left; }
+.panel th, .panel td { height: var(--row); padding: 0; }
+.panel button { color: var(--gold); min-height: 44px; }
+.profile { min-height: 44px; justify-content: center; margin: 6px auto -5px; border-top: 1px solid var(--border); }
+.profile:not([href]) { color: var(--muted); opacity: .7; pointer-events: none; }
+@media (max-width: 360px) {
+  .panel { font-size: .82rem; padding-inline: 12px; }
+  .eq text { font-size: 14px; }
+}
+@media (min-width: 1000px) {
+  .panel { margin: 0; }
+}

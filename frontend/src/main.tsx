@@ -3,59 +3,47 @@
 
 import { useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
-import type { Ticket, Versions } from "./api"
+import { defaults } from "./api"
+import type { Settings, Ticket, Versions } from "./api"
 import type { Track } from "./Cassette"
+import { Dialog } from "./Dialog"
 import { Editor } from "./Editor"
 import { Icon } from "./Icon"
 import { Waves } from "./Waves"
 import { Results } from "./Results"
-import type { Keep } from "./Results"
+import { remember, restore } from "./session"
+import type { Keep } from "./session"
+import { changeScreen } from "./transition"
 import s from "./App.module.css"
 
-const key = "matchering.job.v1"
-
-function restore(): Ticket | undefined {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(key) ?? "null")
-    if (typeof saved?.jobId === "string" && Array.isArray(saved.tracks)) return saved
-  } catch {
-    // The app also works with browser storage disabled
-  }
-}
-
 function Help() {
-  const dialog = useRef<HTMLDialogElement>(null)
   return (
-    <>
-      <button className={s.help} onClick={() => dialog.current?.showModal()}>
-        <Icon name="help" /> Help
-      </button>
-      <dialog ref={dialog} aria-labelledby="instructions" className={s.dialog}>
-        <button aria-label="Close help" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
-        <h2 id="instructions">Two reels, one master per mix.</h2>
-        <p>On the left, add the tracks you want to master. On the right, add a track with the sound you want.</p>
-        <p>Making an album? Add several references. Matchering blends them equally and masters each mix in turn.</p>
-        <p>Click a file name to replace it. When both sides look right, press <strong>Master</strong>.</p>
-        <p>Switch between the original and the master while listening. Download a 16-bit or 24-bit WAV, or get the whole album as a ZIP.</p>
-        <p>Your audio stays on the computer running Matchering Web. When the download links expire, Web clears its copies. You keep yours.</p>
-        <nav>
-          <a href="https://github.com/sergree/matchering/wiki/FAQ" target="_blank" rel="noreferrer">
-            Matchering FAQ <span aria-hidden="true">&#8599;</span>
-          </a>
-          <a href="https://github.com/sergree/matchering-web#readme" target="_blank" rel="noreferrer">
-            Web guide <span aria-hidden="true">&#8599;</span>
-          </a>
-        </nav>
-      </dialog>
-    </>
+    <Dialog label="Help" title="Two reels, one master per mix." className={s.help} trigger={<><Icon name="help" /> Help</>}>
+      <p>Add <strong>your mixes</strong> on the left and a <strong>reference</strong> with the sound you want on the right. Multiple references get equal weight.</p>
+      <p>Select a file name to replace it. For a gentler match, open the sliders beside the cassette and lower <strong>EQ strength</strong>.</p>
+      <p>Press <strong>Master</strong>. Compare <strong>A</strong> (original) and <strong>B</strong> (mastered), then download individual WAVs or the whole album as a ZIP.</p>
+      <p>Open <strong>Details</strong> to compare loudness and see the EQ applied to your mix. Max limiter reduction shows the biggest volume cut the limiter made.</p>
+      <p>Save a reference profile in Details to reuse that sound. Next time, drop the .mgprofile file on the right.</p>
+      <p>Your audio stays on the computer running Matchering Web. Uploads can expire before the download links do.</p>
+      <nav>
+        <a href="https://github.com/sergree/matchering/wiki/FAQ" target="_blank" rel="noreferrer">
+          Matchering FAQ <span aria-hidden="true">&#8599;</span>
+        </a>
+        <a href="https://github.com/sergree/matchering-web#readme" target="_blank" rel="noreferrer">
+          Web guide <span aria-hidden="true">&#8599;</span>
+        </a>
+      </nav>
+    </Dialog>
   )
 }
 
 function App() {
   const [versions, setVersions] = useState<Versions>()
-  const [ticket, setTicket] = useState(restore)
-  const [tracks, setTracks] = useState<Track[]>([])
-  const [editing, setEditing] = useState(!ticket)
+  const [saved] = useState(restore)
+  const [ticket, setTicket] = useState(saved.ticket)
+  const [tracks, setTracks] = useState<Track[]>(() => saved.draft?.tracks.map(t => ({ ...t, key: t.id })) ?? [])
+  const [editor, setEditor] = useState<{ keep: Keep; settings: Settings } | undefined>(() =>
+    ticket ? undefined : { keep: saved.draft?.keep ?? "none", settings: saved.draft?.settings ?? defaults })
   const main = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -73,36 +61,27 @@ function App() {
   }, [])
 
   function showJob(next: Ticket) {
-    setTicket(next)
-    setEditing(false)
-    try {
-      sessionStorage.setItem(key, JSON.stringify(next))
-    } catch {
-      // Only resuming after a refresh needs session storage
-    }
-    main.current?.focus()
+    remember(next)
+    changeScreen(() => {
+      setTicket(next)
+      setEditor(undefined)
+      main.current?.focus({ preventScroll: true })
+    })
   }
 
-  function edit(keep: Keep) {
+  function edit(keep: Keep, applied: Settings) {
     if (!ticket) return
     const inputs = ticket.tracks.filter(t => keep === "both" || t.side === keep)
-    if (keep === "expired") setTicket(undefined)
-    // Start fresh keeps the previous results in memory until reload
-    if (keep === "none" || keep === "expired") {
-      try {
-        sessionStorage.removeItem(key)
-      } catch {
-        // Storage may be disabled
-      }
-    }
-    setTracks(inputs.map(t => ({ ...t, key: t.id, file: tracks.find(old => old.id === t.id)?.file })))
-    setEditing(true)
-    main.current?.focus()
+    changeScreen(() => {
+      if (keep === "expired") setTicket(undefined)
+      setTracks(inputs.map(t => ({ ...t, key: t.id, file: tracks.find(old => old.id === t.id)?.file })))
+      setEditor({ keep, settings: inputs.length ? applied : defaults })
+      main.current?.focus({ preventScroll: true })
+    })
   }
 
   return (
     <>
-      <Waves />
       <header className={s.top}>
         <div className={s.mark}>
           <svg width="32" height="23" viewBox="0 0 32 23" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -119,12 +98,14 @@ function App() {
         <Help />
       </header>
       <main className={s.main} ref={main} tabIndex={-1}
-        data-empty={editing && tracks.length === 0}>
+        data-empty={!!editor && tracks.length === 0}>
+        <Waves />
         <h1><strong>Match</strong>ering</h1>
-        {editing || !ticket ? (
-          <Editor tracks={tracks} change={setTracks} maxFiles={versions?.max_files} submit={showJob}
+        {editor ? (
+          <Editor keep={editor.keep} initialSettings={editor.settings} tracks={tracks} change={setTracks}
+            maxFiles={versions?.max_files} submit={showJob}
             back={ticket ? () => showJob(ticket) : undefined} />
-        ) : <Results key={ticket.jobId} ticket={ticket} edit={edit} />}
+        ) : ticket && <Results key={ticket.jobId} ticket={ticket} edit={edit} />}
       </main>
       <footer className={s.bottom}>
         <span>by <a href="https://github.com/sergree" target="_blank" rel="noreferrer">Sergree</a></span>

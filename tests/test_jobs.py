@@ -166,6 +166,9 @@ def test_messages_that_the_worker_left_in_the_pipe_are_read() -> None:
     gone, writer = context.Pipe(duplex=False)
     writer.close()
     sender.send(("stage", "2003: Loading and analysis"))
+    sender.send(("warning", "3005: Stereo widening"))
+    sender.send(("warning", "Unnumbered message"))
+    sender.send(("stage", "2101: Mono mix"))
     sender.send(("error", (4005, library_message(4005))))
     sender.close()
     nothing: Any = cast("Any", None)
@@ -174,6 +177,7 @@ def test_messages_that_the_worker_left_in_the_pipe_are_read() -> None:
     manager = JobManager(cast("Storage", None), "/api/v1/jobs")
     manager._listen(receiver, exited, lambda: manager._feed(item, receiver))
     assert (item.stage, item.reported, item.code) == (Stage.LOADING, "error", 4005)
+    assert item.warnings == {3005}
 
 
 def test_stopping_the_queue_leaves_no_worker_and_starts_nothing_else(server: Server, idle: Callable[..., None]) -> None:
