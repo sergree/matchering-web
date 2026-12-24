@@ -82,6 +82,7 @@ INVALID_JOBS = [
 OPERATIONS = {
     ("post", "/api/v1/session"),
     ("post", "/api/v1/files"),
+    ("post", "/api/v1/files/check"),
     ("post", "/api/v1/jobs"),
     ("get", "/api/v1/jobs/{job_id}"),
     ("get", "/api/v1/jobs/{job_id}/files/{output_id}"),
@@ -109,6 +110,23 @@ def test_gate_lets_its_own_page_and_scripts_without_origin_in(server: Server, ho
     page = server.client.post(f"{API}/session", headers=headers | {"Origin": f"http://{host}"})
     script = server.client.post(f"{API}/session", headers=headers)
     assert (page.status_code, script.status_code) == (200, 200)
+
+
+def test_check_uploads_is_scoped_to_the_session_and_does_not_renew_files(server: Server) -> None:
+    path = f"{API}/files/check"
+    first = server.api.upload("one.wav", wav_bytes(4, seed=1))["file_id"]
+    server.clock.skip(300)
+    second = server.api.upload("two.wav", wav_bytes(4, seed=2))["file_id"]
+    body = {"file_ids": [second, "missing", first]}
+    other = TestClient(server.app, base_url=BASE)
+    assert other.post(path, headers=MARKER, json=body).status_code == 403
+    other.post(f"{API}/session", headers=MARKER)
+    assert other.post(path, headers=MARKER, json=body).json() == []
+    assert server.client.post(path, headers=MARKER, json=body).json() == [second, first]
+    server.clock.skip(300)
+    assert server.client.post(path, headers=MARKER, json=body).json() == [second]
+    for ids in ([], [first] * 9):
+        assert server.client.post(path, headers=MARKER, json={"file_ids": ids}).status_code == 422
 
 
 def test_the_session_lives_in_an_httponly_cookie(server: Server) -> None:
@@ -311,7 +329,7 @@ def test_openapi_describes_the_api_and_there_are_no_help_pages(server: Server) -
     assert set(models["JobStage"]["enum"]) == {"analyzing", "mastering", "packaging"}
     assert "partial" in models["State"]["enum"]
     assert {"wav16", "wav24", "preview_target", "preview_result"} <= set(models["Item"]["properties"])
-    assert {"wav32", "report", "details"} <= set(models["Item"]["properties"])
+    assert {"wav32", "report", "details", "warnings"} <= set(models["Item"]["properties"])
     assert set(models["TrackDetails"]["properties"]) == {"state", "before", "after", "error"}
     request = models["JobRequest"]["properties"]
     assert request["target_ids"]["minItems"] == 1 and request["reference_ids"]["minItems"] == 1

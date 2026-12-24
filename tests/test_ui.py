@@ -27,6 +27,10 @@ def test_built_ui_and_its_assets_are_available_locally(server: Server) -> None:
     assert home.status_code == 200 and '<html lang="en">' in home.text
     assert "default-src 'self'" in home.headers["content-security-policy"]
     assert "frame-ancestors 'none'" in home.headers["content-security-policy"]
+    index = server.client.get("/index.html")
+    assert index.status_code == 200 and index.content == home.content
+    for header in ("content-security-policy", "referrer-policy", "cache-control"):
+        assert index.headers[header] == home.headers[header]
     urls = re.findall(r'(?:href|src)="([^"]+)"', home.text)
     assert any(url.endswith(".js") for url in urls) and any(url.endswith(".css") for url in urls)
     for url in urls:

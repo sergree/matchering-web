@@ -1,10 +1,11 @@
 // Copyright (C) 2016-2027 Sergree
 // GPLv3, see LICENSE for more details.
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { ApiError, cancelJob, getJob } from "./api"
 import type { Job } from "./api"
 import { finished } from "./status"
+import { changeScreen } from "./transition"
 
 export function useJob(id: string) {
   const [job, setJob] = useState<Job>()
@@ -13,6 +14,15 @@ export function useJob(id: string) {
   const [stopping, setStopping] = useState(false)
   const [cancelError, setCancelError] = useState(false)
   const [refresh, setRefresh] = useState(0)
+  const retry = useCallback(() => setRefresh(n => n + 1), [])
+  const screen = useRef("progress")
+
+  const publish = useCallback((next: Job) => {
+    const view = finished(next) ? "results" : next.items.some(item => item.state === "done") ? "preview" : "progress"
+    if (screen.current === view) setJob(next)
+    else changeScreen(() => setJob(next))
+    screen.current = view
+  }, [])
 
   useEffect(() => {
     if (expired || stopping) return
@@ -23,9 +33,10 @@ export function useJob(id: string) {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
         const next = await getJob(id, signal)
         if (controller.signal.aborted) return
-        setJob(next)
+        publish(next)
         setOffline(false)
-        if (!finished(next)) {
+        const measuring = next.items.some(item => item.details?.state === "queued" || item.details?.state === "running")
+        if (!finished(next) || measuring) {
           timer = window.setTimeout(poll, 650)
         } else if (next.expires_at) {
           const until = Date.parse(next.expires_at) - Date.now()
@@ -34,7 +45,7 @@ export function useJob(id: string) {
       } catch (error) {
         if (controller.signal.aborted) return
         if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
-          setExpired(true)
+          changeScreen(() => setExpired(true))
         } else {
           setOffline(true)
           timer = window.setTimeout(poll, 2500)
@@ -46,14 +57,14 @@ export function useJob(id: string) {
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [id, expired, stopping, refresh])
+  }, [id, expired, stopping, refresh, publish])
 
   async function cancel() {
     if (stopping) return
     setStopping(true)
     setCancelError(false)
     try {
-      setJob(await cancelJob(id))
+      publish(await cancelJob(id))
     } catch {
       setCancelError(true)
     } finally {
@@ -61,5 +72,5 @@ export function useJob(id: string) {
     }
   }
 
-  return { job, offline, expired, stopping, cancel, cancelError, retry: () => setRefresh(n => n + 1) }
+  return { job, offline, expired, stopping, cancel, cancelError, retry }
 }

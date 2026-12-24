@@ -4,6 +4,7 @@
 """Sessions, uploaded files, job folders, and how long each of them stays."""
 
 import errno
+import hashlib
 import json
 import logging
 import os
@@ -40,7 +41,6 @@ FULL_DISK = frozenset({errno.ENOSPC, errno.EDQUOT})
 PROFILE_SUFFIX = ".mgprofile"
 PROFILE_FORMAT = "MGPROFILE"
 PROFILE_FILE = "profile.mgprofile"
-PROFILE_NAME = "Matchering references.mgprofile"
 REPORT_FILE = "eq-and-limiter.json"
 ARCHIVE_FILE = "masters.zip"
 ARCHIVE_NAME = "Matchering masters.zip"
@@ -334,6 +334,12 @@ class Storage:
     def _unclaim(self, size: int) -> None:
         with self._claims_lock:
             self._claimed -= size
+
+    def available(self, session: Session, file_ids: list[str]) -> list[str]:
+        """Check reuse without pinning the files or extending their lifetime."""
+        with self._lock:
+            now = self.clock()
+            return [fid for fid in file_ids if (file := session.files.get(fid)) is not None and now < file.expires_at]
 
     def admit(
         self,
@@ -702,6 +708,20 @@ def shown(limit: int) -> str:
 def new_id() -> str:
     """Draw an identifier that is safe in a path and hard to guess."""
     return secrets.token_urlsafe(ID_BYTES)
+
+
+def profile_output(path: str, references: Sequence[Track]) -> Output | None:
+    """Check a generated profile and name its download after the first reference."""
+    stem = _stem(references[0].name)
+    try:
+        mg.Profile.load(path)
+        if len(references) > 1:
+            with open(path, "rb") as stream:
+                tag = hashlib.file_digest(stream, "sha256").hexdigest()[:6]
+            stem += f" + {len(references) - 1} more [{tag}]"
+    except (mg.ModuleError, OSError):
+        return None
+    return Output(new_id(), "profile", path, stem + PROFILE_SUFFIX)
 
 
 def _free_bytes(path: str) -> int:

@@ -8,7 +8,7 @@ import multiprocessing
 import queue
 import threading
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from multiprocessing.connection import wait
@@ -20,7 +20,6 @@ import matchering as mg
 from .storage import (
     NO_SPACE,
     PROFILE_BYTES,
-    PROFILE_NAME,
     File,
     JobFolder,
     Output,
@@ -30,9 +29,9 @@ from .storage import (
     Storage,
     Track,
     master_bytes,
-    new_id,
     output_bytes,
     prepared_frames,
+    profile_output,
     whole,
     whole_json,
 )
@@ -163,6 +162,18 @@ class Item:
     # Why the graph of this mix is missing, in the words of the worker
     unreported: str | None = None
     details: "Details | None" = None
+    warnings: set[int] = field(default_factory=set)
+
+    def log(self, kind: str, message: str) -> None:
+        """Keep the current stage and one copy of each warning, even if the mix was read twice."""
+        prefix, separator, _ = message.partition(": ")
+        if not separator or len(prefix) != 4 or not prefix.isdecimal():
+            return
+        code = int(prefix)
+        if kind == "stage":
+            self.stage = STAGES.get(code, self.stage)
+        elif 3000 <= code < 4000:
+            self.warnings.add(code)
 
 
 @dataclass(eq=False)
@@ -204,6 +215,7 @@ class Job:
     # Why there is no ZIP. It is told to the client, but it never decides the state of the job.
     archive_error: Failure | None = None
     archive: Output | None = None
+    pending_profile: Output | None = None
     # The profile that the server gives out: the shared one, or the one that Details made
     exported: Output | None = None
     reported: str | None = None
@@ -221,12 +233,6 @@ class Job:
             self.imported.file_id if self.imported is not None else None,
             self.settings,
         )
-
-
-def _stage(message: str) -> Stage | None:
-    """Read the progress code from the library log."""
-    code, separator, _ = message.partition(": ")
-    return STAGES.get(int(code)) if separator and code.isdecimal() else None
 
 
 class JobManager:
@@ -415,6 +421,8 @@ class JobManager:
             if item.error is not None:
                 entry["error"] = {"code": item.error.code, "message": item.error.message}
             if item.state is State.DONE:
+                if item.warnings:
+                    entry["warnings"] = sorted(item.warnings)
                 for output in item.files.values():
                     entry[output.kind] = f"{self._link_base}/{job.job_id}/files/{output.output_id}"
             if item.details is not None:
@@ -525,9 +533,11 @@ class JobManager:
             receiver.close()
         process.join()
         exitcode = process.exitcode
+        prepared = profile_output(task.profile, job.references) if exitcode == 0 and job.reported == "done" else None
         with self._lock:
             job.process = self._process = None
-            if exitcode == 0 and job.reported == "done" and _loads(task.profile):
+            if prepared is not None:
+                job.pending_profile = prepared
                 logger.info(
                     "%s: the profile of %d %s is ready", what, count, "reference" if count == 1 else "references"
                 )
@@ -596,10 +606,10 @@ class JobManager:
             if exitcode == 0 and item.reported == "done" and _complete(item):
                 # Listed before the state says done, so a link never comes ahead of its file
                 self._storage.publish(job.folder, item.files)
-                if job.exported is None and job.shared:
+                if job.pending_profile is not None:
                     # The first finished mix shows that the shared profile works
-                    job.exported = Output(new_id(), "profile", job.folder.profile, PROFILE_NAME)
-                    self._storage.publish(job.folder, {"profile": job.exported})
+                    self._storage.publish(job.folder, {"profile": job.pending_profile})
+                    job.exported, job.pending_profile = job.pending_profile, None
                 state, failure = State.DONE, None
             elif exitcode == 0 and item.reported == "error" and item.code is not None:
                 state, failure = State.FAILED, Failure(item.code, item.text or INTERRUPTED)
@@ -774,10 +784,10 @@ class JobManager:
         """
         if no_room is not False:
             return [NO_PROFILE_ROOM if no_room else NO_PROFILE]
-        if outcome.get("profile") is not True or not _loads(job.folder.profile):
+        exported = profile_output(job.folder.profile, job.references) if outcome.get("profile") is True else None
+        if exported is None:
             return [NO_PROFILE_ROOM if self._no_room(0) else NO_PROFILE]
         try:
-            exported = Output(new_id(), "profile", job.folder.profile, PROFILE_NAME)
             # Listed before the job shows the link, so a link never comes ahead of its file
             self._storage.publish(job.folder, {"profile": exported})
         except OSError:
@@ -889,9 +899,8 @@ class JobManager:
         with self._lock:
             if kind == "reference" and isinstance(owner, Job):
                 owner.reference = next((file for file in owner.references if file.path == value), None)
-            elif kind == "stage":
-                if isinstance(owner, Item) and (stage := _stage(value)) is not None:
-                    owner.stage = stage
+            elif kind in ("stage", "warning") and isinstance(owner, Item):
+                owner.log(kind, value)
             elif kind == "measured" and isinstance(owner, Details):
                 owner.outcome, owner.reported = value, kind
             elif kind == "nograph" and isinstance(owner, Item):
@@ -949,14 +958,6 @@ def _shown(details: Details) -> dict[str, object]:
 
 def _loudness(value: object) -> dict[str, float | None] | None:
     return value if isinstance(value, dict) else None
-
-
-def _loads(profile: str) -> bool:
-    try:
-        mg.Profile.load(profile)
-    except mg.ModuleError:
-        return False
-    return True
 
 
 def _pending(receiver: "PipeEnd") -> bool:
