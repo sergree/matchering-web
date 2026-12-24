@@ -14,6 +14,7 @@ import pytest
 from .helpers import (
     ALBUM_WORKER,
     DETAILS_WORKER,
+    HANDLER_WORKER,
     IDLE_WORKER,
     LIAR_WORKER,
     Server,
@@ -53,6 +54,7 @@ def workers(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SimpleNamespac
         ("mgw_liar_worker", LIAR_WORKER),
         ("mgw_album_worker", album),
         ("mgw_details_worker", DETAILS_WORKER.replace("$PROFILE", repr(str(template)))),
+        ("mgw_handler_worker", HANDLER_WORKER),
     )
     for name, source in sources:
         (folder / f"{name}.py").write_text(source, encoding="utf-8")
@@ -63,6 +65,7 @@ def workers(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SimpleNamespac
             liar=importlib.import_module("mgw_liar_worker"),
             album=importlib.import_module("mgw_album_worker"),
             details=importlib.import_module("mgw_details_worker"),
+            handler=importlib.import_module("mgw_handler_worker").seen,
         )
     finally:
         sys.path.remove(str(folder))
@@ -90,3 +93,9 @@ def album(workers: SimpleNamespace) -> ModuleType:
 def measure(workers: SimpleNamespace) -> ModuleType:
     """Stand-ins for the process that measures one finished mix; the server takes them by `measurer`."""
     return workers.details
+
+
+@pytest.fixture
+def handler(workers: SimpleNamespace) -> Worker:
+    """A worker that says whether its process ignores Ctrl+C, and ends."""
+    return workers.handler
