@@ -35,7 +35,7 @@ from .storage import (
     whole,
     whole_json,
 )
-from .worker import Analysis, Measurement, Task, analyze, master, measure
+from .worker import Analysis, Measurement, Task, analyze, master, measure, serve
 
 if TYPE_CHECKING:
     from .worker import PipeEnd
@@ -843,7 +843,7 @@ class JobManager:
         """
         context = multiprocessing.get_context("spawn")
         receiver, sender = context.Pipe(duplex=False)
-        process = context.Process(target=run, args=(task, sender), daemon=True)
+        process = context.Process(target=serve, args=(run, task, sender), daemon=True)
         with self._lock:
             job.process = self._process = process
         try:

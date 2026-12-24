@@ -89,6 +89,15 @@ def error_without_code(task, sender):
     sender.send(("error", (None, "The worker is unhappy, and that is all it says")))
     sender.close()
 '''
+HANDLER_WORKER = '''"""A worker that says whether its process ignores Ctrl+C, and ends."""
+
+import signal
+
+
+def seen(task, sender):
+    sender.send(("seen", signal.getsignal(signal.SIGINT) is signal.SIG_IGN))
+    sender.close()
+'''
 # Stand-ins for a job with several mixes. A worker for mixes tells them apart by the folder of its outputs,
 # and a worker for the analysis copies a profile that the real library wrote.
 ALBUM_WORKER = '''"""Stand-ins for the steps of a job with several mixes."""

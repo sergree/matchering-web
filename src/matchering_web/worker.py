@@ -7,7 +7,9 @@ Nothing heavy is imported at the top, so a worker that only stands in for the re
 """
 
 import os
+import signal
 import traceback
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
@@ -64,6 +66,16 @@ class Measurement:
     # Only a single pair from audio has no profile yet: it is made now, from this reference
     reference: str | None = None
     profile: str | None = None
+
+
+def serve(run: Callable[..., None], task: Task | Analysis | Measurement, sender: "PipeEnd") -> None:
+    """Run one step of a job in the process that the server started for it, with Ctrl+C left to the server.
+
+    Windows gives the key to every process of the terminal, and a worker that answered it would end with
+    a traceback in the middle of its work. The handler comes before anything that the step loads.
+    """
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    run(task, sender)
 
 
 def master(task: Task, sender: "PipeEnd") -> None:

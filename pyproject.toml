@@ -31,6 +31,9 @@ Homepage = "https://github.com/sergree/matchering-web"
 "Issue Tracker" = "https://github.com/sergree/matchering-web/issues"
 Funding = "https://web.tribute.tg/d/e85"
 
+[project.scripts]
+matchering-web = "matchering_web.cli:main"
+
 [build-system]
 requires = ["uv_build>=0.13.15,<0.14.0"]
 build-backend = "uv_build"
