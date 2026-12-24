@@ -3,6 +3,7 @@
 
 import { useId, useRef } from "react"
 import type { ReactNode } from "react"
+import { flushSync } from "react-dom"
 import { Icon } from "./Icon"
 import s from "./App.module.css"
 
@@ -11,11 +12,12 @@ interface Props {
   title?: string
   className: string
   trigger: ReactNode
+  onOpen?: () => void
   inert?: boolean
   children: ReactNode
 }
 
-export function Dialog({ label, title = label, className, trigger, inert, children }: Props) {
+export function Dialog({ label, title = label, className, trigger, onOpen, inert, children }: Props) {
   const heading = useId()
   const dialog = useRef<HTMLDialogElement>(null)
 
@@ -31,7 +33,11 @@ export function Dialog({ label, title = label, className, trigger, inert, childr
   return (
     <>
       <button className={className} aria-haspopup="dialog" aria-label={label} title={label} inert={inert}
-        onClick={() => dialog.current?.showModal()}>
+        onClick={() => {
+          // Reset the content before showModal measures the previous result.
+          if (onOpen) flushSync(onOpen)
+          dialog.current!.showModal()
+        }}>
         {trigger}
       </button>
       <dialog ref={dialog} aria-labelledby={heading} className={s.dialog}

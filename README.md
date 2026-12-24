@@ -23,9 +23,25 @@ The app runs in the background and starts again when Docker restarts. To stop it
 
 ## Updating
 
+Use the refresh button next to the Web version to check for updates. To install a new release, follow the instructions for the way you started the app.
+
+### Update with Python
+
+Finish mastering and download the results you want to keep. Press Ctrl+C in the terminal running the app.
+
+If you started the app with `uvx`, run this command to start the latest release.
+
+```sh
+uvx matchering-web@latest
+```
+
+If you installed the package with pip, run `python -m pip install --upgrade matchering-web` in the same environment, then restart `matchering-web`.
+
+### Update with Docker
+
 These commands replace the `mgw-app` container and reuse the `mgw-data` volume. If you used a different name, port or storage location, adjust the commands to match your setup.
 
-Wait for any mix in progress to finish. Run these commands one at a time. If a command fails, stop there.
+Wait for any mix in progress to finish and download the results you want to keep. Run these commands one at a time. If a command fails, stop there.
 
 ```sh
 docker pull sergree/matchering-web
@@ -39,6 +55,8 @@ Give the app a few seconds to start, then reopen [http://127.0.0.1:8360](http://
 ## Privacy
 
 The browser sends both tracks to the computer running Matchering Web. With the setup above, that's your own computer. The app has no login. Keep it off the public internet.
+
+Update checks are manual. Each time you check, your browser asks GitHub for the latest Web release. GitHub sees your IP address and the app's origin (scheme, host and port). Your browser compares versions locally. The request contains no audio, file names or installed versions.
 
 Use an up-to-date Docker release. On [Docker Engine versions before 28](https://docs.docker.com/engine/network/port-publishing/), other devices on the same network segment may be able to reach a port bound to `127.0.0.1`.
 

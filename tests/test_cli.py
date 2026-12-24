@@ -465,6 +465,7 @@ def test_the_command_opens_its_ready_address_once_and_answers_while_the_browser_
     assert browser.entered.wait(60), "Nothing asked the browser to open the page"
     with command.client() as client:
         page = client.get(browser.addresses[0])
+        assert client.get("/ui.json").json()["installation"] == "python"
     assert page.status_code == 200 and '<html lang="en">' in page.text
     # The page came while the browser was still busy opening: nothing waits for it
     assert not browser.done.is_set()

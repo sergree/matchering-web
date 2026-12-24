@@ -34,7 +34,12 @@ export interface Ticket extends Selection {
   jobId: string
 }
 
-export type Versions = { core: string; web: string; max_files: number }
+export type Versions = {
+  core: string
+  web: string
+  max_files: number
+  installation: "python" | "docker" | null
+}
 type Problem = { code?: number; message: string; reference_id?: string }
 
 type Levels = { integrated_lufs: number | null; true_peak_db: number | null }
