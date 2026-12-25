@@ -38,7 +38,10 @@ jobs:
       - run: uv sync --locked
       - name: Build the static Browser edition separately
         working-directory: frontend
-        run: npm run build:browser
+        run: |
+          npm run build:browser
+          test -s ../build/browser/index.html
+          test -s ../build/browser/third-party-notices.txt
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
       - run: uv run --locked ty check
@@ -77,7 +80,10 @@ jobs:
           assets="$(curl -fsS "$base/" | grep -oE '/assets/[^"]+\.(js|css)' | sort -u)"
           test "$(printf '%s\n' "$assets" | wc -l)" -ge 2
           for asset in $assets; do curl -fsS -o /dev/null "$base$asset"; done
+          curl -fsS "$base/third-party-notices.txt" | grep 'GNU GENERAL PUBLIC LICENSE'
           test "$(docker exec mgw-ci sh -c 'grep ^Uid: /proc/1/status' | cut -f2)" = 1000
+      - name: Check installed license files in the image
+        run: docker exec -i mgw-ci python - < tests/check_licenses.py
       - name: Master one synthetic pair through the API
         run: |
           python3 - <<'PY'

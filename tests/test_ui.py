@@ -54,4 +54,7 @@ def test_built_ui_and_its_assets_are_available_locally(server: Server) -> None:
             for path in assets:
                 assert server.client.get(path).status_code == 200
     assert server.client.get("/jobs.py").status_code == 404
+    notices = server.client.get("/third-party-notices.txt")
+    assert notices.status_code == 200 and notices.headers["content-type"].startswith("text/plain")
+    assert "GNU GENERAL PUBLIC LICENSE" in notices.text and "Pyodide" not in notices.text
     assert server.client.get("/api/v1/nothing").status_code == 404

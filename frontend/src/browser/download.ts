@@ -4,7 +4,7 @@
 // The Pyodide release and the five wheels reachable from its lock. Keep these in sync with Core CI.
 export const base = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/"
 type Pin = [size: number, integrity: string]
-const pins: Record<string, Pin> = {
+export const pins: Record<string, Pin> = {
   "pyodide.js": [18726, "sha256-1OHg8GwpFi6t8MPzI8dGiEJCslfR+qlHYEQqSskp6aE="],
   "pyodide.asm.mjs": [1250259, "sha256-IlFLi+aYDiigLIsdY4fOjf5mb8Tt+NVHz/Xc4p/02XI="],
   "pyodide.asm.wasm": [9597892, "sha256-4U1JzsqbSg4nTqkY86iY3i04gLblVzps/hoiZ+zHAyk="],
