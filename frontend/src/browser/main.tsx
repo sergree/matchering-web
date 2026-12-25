@@ -250,6 +250,7 @@ function Browser() {
         <progress value={percent} max={100} aria-label="Engine download" />
         <span aria-hidden="true">{percent}%</span>
       </div>
+      <p className={s.privacy}>No installation. Your audio stays on this device.</p>
     </div>
   )
 
@@ -275,7 +276,7 @@ function Browser() {
         </Setup>
       ) : job.state === "running" ? (
         <>
-          <p className={app.subtitle} role="status">Mastering in progress</p>
+          <p className={app.subtitle} role="status">Mastering in progress…</p>
           <Cassette tracks={deck} spinning />
           <div className={app.progress} data-preview="false">
             <h2 role="status">{progress(job)}</h2>

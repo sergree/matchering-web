@@ -1,10 +1,12 @@
-:global(.boot), .failure {
+:global(.intro), :global(.boot), .failure {
   margin: auto;
   width: min(91%, 460px);
   text-align: center;
   font-size: 1.12rem;
   color: var(--muted);
 }
+:global(.intro) h1 { font-size: 2rem; margin-bottom: 12px; }
+:global(.intro) noscript { display: block; margin-top: 12px; }
 :global(.boot)::before {
   content: "";
   display: block;
@@ -16,6 +18,7 @@
   animation: turning 1.8s linear infinite;
 }
 @keyframes turning { to { transform: rotate(360deg); } }
+.privacy { margin-top: 24px; font-size: .94rem; }
 .download {
   width: min(210px, 80%);
   margin: 14px auto 0;

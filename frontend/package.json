@@ -7,7 +7,9 @@
     "check": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
     "build": "npm run check && vite build",
-    "build:browser": "uv run --locked python pack.py && npm run check && vite build --mode browser"
+    "prepare:browser": "uv run --locked python pack.py && npm run check",
+    "build:browser": "npm run prepare:browser && vite build --mode browser",
+    "build:pages": "npm run prepare:browser && vite build --mode pages"
   },
   "dependencies": {
     "react": "^19.2.0",

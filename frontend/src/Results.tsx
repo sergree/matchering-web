@@ -166,7 +166,7 @@ export function Results({ ticket, edit: onEdit }: Props) {
   )
   return (
     <>
-      <p className={s.subtitle} role="status">{done ? title : "Mastering in progress"}</p>
+      <p className={s.subtitle} role="status">{done ? title : "Mastering in progress…"}</p>
       {!done && (
         <>
           {!ready && <Cassette tracks={ticket.tracks.map(t => ({ ...t, key: t.id }))} spinning={job?.state === "running"} />}

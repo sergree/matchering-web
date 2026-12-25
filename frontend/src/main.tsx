@@ -21,11 +21,11 @@ import s from "./App.module.css"
 function LocalHelp() {
   return (
     <Help guide={
-      <a href="https://github.com/sergree/matchering-web#readme" target="_blank" rel="noreferrer">
+      <a href="https://github.com/sergree/matchering-web#how-it-works" target="_blank" rel="noreferrer">
         Web guide <span aria-hidden="true">&#8599;</span>
       </a>
     }>
-      <p>Your audio stays on the computer running Matchering Web. Uploads can expire before the download links do.</p>
+      <p>Audio goes to the computer running Matchering Web. Save your masters before the links expire or you stop the app.</p>
     </Help>
   )
 }

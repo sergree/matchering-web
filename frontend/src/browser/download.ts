@@ -63,10 +63,12 @@ export async function download(archive: string, core: Pin, report: (percent: num
       return [name, await readVerified(response, pin, received)]
     } catch {
       const names: Record<string, string> = {
-        pyodide: "Pyodide", scipy: "SciPy", numpy: "NumPy", soundfile: "SoundFile", core: "Matchering",
+        core: "Matchering", pyodide: "Pyodide", python_stdlib: "the Python standard library",
+        scipy: "SciPy", numpy: "NumPy", soundfile: "SoundFile", cffi: "CFFI", pycparser: "pycparser",
       }
       const component = names[name.split(/[.-]/)[0]] ?? "a Python dependency"
-      throw new Error("Couldn’t download or verify " + component + ". Check your connection and try again.")
+      const host = name === "core" ? "this site" : "jsDelivr"
+      throw new Error(`Couldn't download or verify ${component} from ${host}. Check your connection or run locally.`)
     }
   }
   return new Map(await Promise.all(Object.entries(assets).map(([name, pin]) => load(name, pin))))

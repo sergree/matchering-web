@@ -42,6 +42,8 @@ jobs:
           npm run build:browser
           test -s ../build/browser/index.html
           test -s ../build/browser/third-party-notices.txt
+          npm run build:pages
+          test -s ../build/pages/index.html
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
       - run: uv run --locked ty check

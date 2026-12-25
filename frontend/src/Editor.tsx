@@ -160,10 +160,10 @@ export function Editor({ keep: initialKeep, tracks, change, initialSettings, max
       )}
       subtitle={
         !tracks.length ? "Master a track or a whole album."
-          : check === "pending" ? "Checking saved files..."
+          : check === "pending" ? "Checking saved files…"
           : check === "retry" ? "Could not check the saved files."
           : over ? "Choose up to " + maxFiles + " tracks in total."
-          : pending ? "Starting your job..."
+          : pending ? "Starting your job…"
           : hasExpiredUploads ? "Resend the expired files still in this tab."
           : invalid ? "Replace or remove the marked files to continue."
           : !both ? (mixes ? "Add a reference on the right." : "Add your mix on the left.")
