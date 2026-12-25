@@ -16,10 +16,14 @@ import webbrowser
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import uvicorn
 
 from . import __version__
+
+if TYPE_CHECKING:
+    from starlette.types import ASGIApp
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8360
@@ -31,17 +35,16 @@ INTERFACE = Path(__file__).with_name("static") / "index.html"
 
 
 class Server(uvicorn.Server):
-    """Announce the local URL once Uvicorn is ready to serve the app."""
+    """Say once that the app is ready, and stop in order even with a request still in progress."""
 
-    def __init__(self, config: uvicorn.Config, address: str, browser: Callable[[str], object] | None) -> None:
+    def __init__(self, config: uvicorn.Config, ready: Callable[[], None]) -> None:
         super().__init__(config)
-        self.address = address
-        self.browser = browser
+        self.ready = ready
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         await super().startup(sockets)
         if self.started and not self.should_exit:
-            _announce(self.address, self.browser)
+            self.ready()
 
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         # A request that is still busy is cut shortly: the server is stopping, and it may not keep the terminal
@@ -68,12 +71,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     port = _port()
     if port is None:
-        return _fail(f"MGW_PORT must be a whole number from 1 to 65535, not {os.environ['MGW_PORT']!r}.")
+        return _fail(BAD_PORT.format(os.environ["MGW_PORT"]))
     from .app import create_app
     from .settings import Settings
 
     try:
-        settings = Settings.from_env()
+        settings = Settings.from_env(local_only=True)
     except ValueError as error:
         return _fail(str(error))
     if not INTERFACE.is_file():
@@ -88,22 +91,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         sock.close()
         return _fail(f"The data directory cannot be used: {error}")
     try:
+        # This computer alone, whatever a Matchering Box is set to allow
         app = create_app(replace(settings, data_dir=folder), installation="python")
         address = f"http://{HOST}:{port}/"
-        # One server, whatever WEB_CONCURRENCY says. Uvicorn gets no log setup of its own, so it reports through
-        # the application: that shows warnings and errors, and no line per request.
-        config = uvicorn.Config(app, log_config=None, workers=1)
-        server = Server(config, address, None if args.no_browser else webbrowser.open_new_tab)
-        server.run(sockets=[sock])
+        return _serve(app, sock, lambda: _announce(address, None if args.no_browser else webbrowser.open_new_tab))
+    finally:
+        sock.close()
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _serve(app: "ASGIApp", sock: socket.socket, ready: Callable[[], None]) -> int:
+    """Run one server on a socket that is bound already, and return the code the command ends with."""
+    # One server, whatever WEB_CONCURRENCY says. Uvicorn gets no log setup of its own, so it reports through
+    # the application: that shows warnings and errors, and no line per request.
+    # On Windows a filtered loopback connection can make ProactorEventLoop fail in socket.shutdown()
+    # before it detaches the client. Uvicorn would then wait forever on Ctrl+C.
+    loop = "asyncio:SelectorEventLoop" if sys.platform == "win32" else "auto"
+    try:
+        Server(uvicorn.Config(app, log_config=None, workers=1, loop=loop), ready).run(sockets=[sock])
     except KeyboardInterrupt:
         # Uvicorn has answered Ctrl+C, and replays it when it is over
         return 0
     except SystemExit:
         # Uvicorn gives up when the application does not start
         return _fail("Matchering Web could not start. The messages above say why.")
-    finally:
-        sock.close()
-        shutil.rmtree(folder, ignore_errors=True)
     return 0
 
 
@@ -121,6 +132,9 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+BAD_PORT = "MGW_PORT must be a whole number from 1 to 65535, not {!r}."
+
+
 def _port() -> int | None:
     """Return the configured port, or None if MGW_PORT is invalid."""
     value = os.environ.get("MGW_PORT")
@@ -133,8 +147,11 @@ def _port() -> int | None:
     return number if 1 <= number <= 65535 else None
 
 
-def _bind(port: int) -> socket.socket:
-    """Take the port on this computer alone, or raise when another program has it."""
+def _bind(port: int, host: str = HOST) -> socket.socket:
+    """Take the port on this computer alone, or raise when another program has it.
+
+    Another host than the local address takes the port as it comes: what listens on every interface holds it.
+    """
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     if sys.platform == "win32":
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -142,8 +159,8 @@ def _bind(port: int) -> socket.socket:
         # Connections of the last run may still be closing on the port
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
-        sock.bind((HOST, port))
-        if sys.platform == "win32":
+        sock.bind((host, port))
+        if host == HOST and sys.platform == "win32":
             # Windows lets this server take the local address of a program that listens on every interface
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as every:
                 every.bind(("", port))

@@ -6,6 +6,7 @@
 import os
 import tempfile
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import matchering as mg
 
@@ -34,6 +35,8 @@ class Settings:
     max_total_decoded_bytes: int
     disk_reserve_bytes: int
     ttl_sec: int
+    # Where a Matchering Box is reached on its trusted network, as host and optional port. None keeps loopback alone
+    allowed_host: str | None = None
 
     @property
     def max_profile_bytes(self) -> int:
@@ -49,7 +52,7 @@ class Settings:
         return self.max_files - 1
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls, *, local_only: bool = False) -> "Settings":
         """Read the MGW_ variables, fall back to their defaults, and refuse what cannot work."""
         return cls(
             data_dir=os.environ.get("MGW_DATA_DIR") or os.path.join(tempfile.gettempdir(), "matchering-web"),
@@ -61,7 +64,33 @@ class Settings:
             max_total_decoded_bytes=_positive_int("MGW_MAX_DECODED_TOTAL_MB", 16384) * MB,
             disk_reserve_bytes=_positive_int("MGW_DISK_RESERVE_MB", 64) * MB,
             ttl_sec=_positive_int("MGW_TTL_MIN", 60) * 60,
+            allowed_host=None if local_only else _address("MGW_ALLOWED_HOST"),
         )
+
+
+def _address(name: str) -> str | None:
+    """The one host, with its optional port, that devices of a trusted network may type in."""
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return None
+    try:
+        parts = urlsplit("//" + value)
+        # Only what a browser sends as the Host header goes: a name, or a number in brackets, with an optional
+        # port, and nothing else around it. A number without its brackets fails here on its colons
+        plain = (
+            not any(char in value for char in "/\\?#@") and not any(map(str.isspace, value)) and not value.endswith(":")
+        )
+        named = any(char.isalnum() for char in parts.hostname or "")
+        fits = named and (parts.port is None or parts.port > 0)
+    except ValueError:
+        # A port that is no number
+        fits = False
+    if not (plain and fits):
+        raise ValueError(f"{name} must be a host name with an optional port, such as 192.168.1.10:8360, not {value!r}")
+    if parts.port is not None:
+        # Browsers serialize the port as a decimal number without leading zeros.
+        value = f"{value.rpartition(':')[0]}:{parts.port}"
+    return value.lower()
 
 
 def _positive_int(name: str, default: int) -> int:

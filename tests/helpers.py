@@ -762,7 +762,7 @@ def library_message(code: int) -> str:
     return mg.ModuleError(mg.Code(code)).message
 
 
-def serve(folder: Path, **limits: int) -> Generator[Server, None, None]:
+def serve(folder: Path, *, allowed_host: str | None = None, **limits: int) -> Generator[Server, None, None]:
     """Run one server on a temporary data directory with a frozen clock and a disk of its own."""
     values = {
         "data_dir": str(folder / "data"),
@@ -776,7 +776,7 @@ def serve(folder: Path, **limits: int) -> Generator[Server, None, None]:
         "ttl_sec": 600,
         **limits,
     }
-    app = create_app(Settings(**values))
+    app = create_app(Settings(**values, allowed_host=allowed_host))
     clock = Clock()
     # The real disk is never filled: the server asks this place how much room it has
     space = SimpleNamespace(free=PLENTY)

@@ -644,6 +644,30 @@ def test_the_concurrency_of_another_application_changes_nothing(
     assert command.stop() == 0
 
 
+@pytest.mark.parametrize("address", ["192.168.1.10:8360", "not a valid host"])
+def test_the_settings_of_a_container_change_nothing_for_the_command(
+    command: Command, monkeypatch: pytest.MonkeyPatch, address: str
+) -> None:
+    """This computer alone, whatever a Matchering Box is set to allow."""
+    monkeypatch.setenv("MGW_HOST", "0.0.0.0")
+    monkeypatch.setenv("MGW_ALLOWED_HOST", address)
+    bound: list[str] = []
+    real = cli._bind
+
+    def spy(port: int, host: str = cli.HOST) -> socket.socket:
+        bound.append(host)
+        return real(port, host)
+
+    monkeypatch.setattr(cli, "_bind", spy)
+    command.start("--no-browser")
+    assert bound == ["127.0.0.1"]
+    with command.client() as client:
+        refused = client.post(f"{API}/session", headers={**MARKER, "Host": "192.168.1.10:8360"})
+        assert refused.status_code == 400 and "192.168.1.10" not in refused.text
+        assert client.post(f"{API}/session", headers=MARKER).status_code == 200
+    assert command.stop() == 0
+
+
 @pytest.mark.parametrize("made", ["matchering_web.app.create_app", "uvicorn.Config"])
 def test_an_error_while_the_app_is_made_frees_the_port_and_the_folder(
     command: Command, monkeypatch: pytest.MonkeyPatch, made: str

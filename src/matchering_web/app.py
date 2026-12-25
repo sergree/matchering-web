@@ -28,7 +28,7 @@ from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import __version__
+from . import LOG_FORMAT, __version__
 from .jobs import (
     NO_GRAPH,
     Conflict,
@@ -64,7 +64,6 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 # Room around the file for the multipart boundary and the headers of its part
 FORM_MARGIN = 64 * 1024
 DOWNLOAD_CHUNK = 64 * 1024
-LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 SESSION_REQUIRED = "Call POST /api/v1/session first and send its cookie"
 UNKNOWN_FILE = "The mix or reference is missing or has expired. Upload it again."
 UNKNOWN_JOB = "Unknown job"
@@ -464,14 +463,18 @@ SETTLED = {
 
 
 class LocalOnly:
-    """Keep other web pages and other host names away from the local API."""
+    """Keep other web pages and other host names away from the local API.
 
-    def __init__(self, app: ASGIApp) -> None:
+    A Matchering Box on a trusted network also answers to the one address that MGW_ALLOWED_HOST names.
+    """
+
+    def __init__(self, app: ASGIApp, allowed_host: str | None = None) -> None:
         self.app = app
+        self.allowed_host = allowed_host
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
-            error = _gate(scope)
+            error = _gate(scope, self.allowed_host)
             if error is not None:
                 await _reject(error)(scope, receive, send)
                 return
@@ -514,7 +517,7 @@ def create_app(settings: Settings | None = None, *, installation: Literal["pytho
         redoc_url=None,
         max_body_size=settings.max_upload_bytes + FORM_MARGIN,
     )
-    app.add_middleware(LocalOnly)
+    app.add_middleware(LocalOnly, allowed_host=settings.allowed_host)
     app.add_exception_handler(ApiError, _handle_api_error)
     app.add_exception_handler(HTTPException, _handle_http_error)
     app.add_exception_handler(RequestValidationError, _handle_invalid_request)
@@ -940,12 +943,16 @@ def _reject(error: ApiError) -> JSONResponse:
     return JSONResponse({"code": error.code, "message": error.message}, status_code=error.status)
 
 
-def _gate(scope: Scope) -> ApiError | None:
+def _gate(scope: Scope, allowed_host: str | None = None) -> ApiError | None:
     """Refuse other host names, other web pages, and POST requests without the marker header."""
     headers = Headers(scope=scope)
     host = headers.get("host", "")
-    if not _loopback(host):
-        return ApiError(400, "invalid_host", "Reach Matchering Web by 127.0.0.1, localhost, or [::1]")
+    # A browser drops an explicit :80 from an HTTP URL. A script may keep it.
+    address = host.lower()
+    implicit_port = scope["scheme"] == "http" and f"{address}:80" == allowed_host
+    if not _loopback(host) and address != allowed_host and not implicit_port:
+        local = "Reach Matchering Web by 127.0.0.1, localhost, or [::1]"
+        return ApiError(400, "invalid_host", local if allowed_host is None else f"{local}, or by {allowed_host}")
     origin = headers.get("origin")
     if origin is not None and origin != f"{scope['scheme']}://{host}":
         return ApiError(403, "origin_not_allowed", "Only the Matchering Web page itself may call this API")

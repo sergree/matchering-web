@@ -51,3 +51,80 @@ jobs:
           esac
           test -f "$(dirname "$location")/static/index.html"
           uv run --no-sync pytest
+
+  docker:
+    name: The Docker image on linux/amd64
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the image without publishing it
+        run: docker buildx build --platform linux/amd64 --load --tag matchering-web:ci .
+      - name: Start a container on a new volume and check its page
+        run: |
+          docker volume create mgw-ci-data
+          docker run -d --pull=never --name mgw-ci -p 127.0.0.1::8360 -v mgw-ci-data:/app/data matchering-web:ci
+          port="$(docker port mgw-ci 8360/tcp | head -n 1 | sed 's/.*://')"
+          base="http://127.0.0.1:$port"
+          for _ in $(seq 60); do
+            curl -fsS "$base/ui.json" && break
+            sleep 1
+          done
+          test "$(curl -fsS "$base/ui.json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["installation"])')" = docker
+          assets="$(curl -fsS "$base/" | grep -oE '/assets/[^"]+\.(js|css)' | sort -u)"
+          test "$(printf '%s\n' "$assets" | wc -l)" -ge 2
+          for asset in $assets; do curl -fsS -o /dev/null "$base$asset"; done
+          test "$(docker exec mgw-ci sh -c 'grep ^Uid: /proc/1/status' | cut -f2)" = 1000
+      - name: Master one synthetic pair through the API
+        run: |
+          python3 - <<'PY'
+          import math, random, struct, wave
+
+          def track(path, root):
+              random.seed(root)
+              with wave.open(path, "wb") as output:
+                  output.setparams((2, 2, 44100, 0, "NONE", "not compressed"))
+                  frames = bytearray()
+                  for n in range(4 * 44100):
+                      value = sum(math.sin(2 * math.pi * root * h * n / 44100) / h for h in (1, 2, 3, 5))
+                      value = value / 2 + random.uniform(-0.05, 0.05)
+                      frames += struct.pack("<hh", int(value * 20000), int(value * 20000))
+                  output.writeframes(frames)
+
+          track("mix.wav", 110)
+          track("reference.wav", 165)
+          PY
+          port="$(docker port mgw-ci 8360/tcp | head -n 1 | sed 's/.*://')"
+          base="http://127.0.0.1:$port"
+          marker='X-Matchering: 1'
+          id_of() { python3 -c "import json, sys; print(json.load(sys.stdin)$1)"; }
+          curl -fsS -c cookies -H "$marker" -X POST "$base/api/v1/session" -o /dev/null
+          upload() { curl -fsS -b cookies -H "$marker" -F "file=@$1" "$base/api/v1/files" | id_of '["file_id"]'; }
+          mix="$(upload mix.wav)"
+          reference="$(upload reference.wav)"
+          body="{\"target_ids\":[\"$mix\"],\"reference_ids\":[\"$reference\"]}"
+          job="$(curl -fsS -b cookies -H "$marker" -H 'Idempotency-Key: ci' -H 'Content-Type: application/json' -d "$body" "$base/api/v1/jobs" | id_of '["job_id"]')"
+          link=""
+          for _ in $(seq 120); do
+            link="$(curl -fsS -b cookies "$base/api/v1/jobs/$job" | id_of '["items"][0].get("wav16", "")')"
+            test -n "$link" && break
+            sleep 1
+          done
+          test -n "$link"
+          curl -fsS -b cookies "$base$link" -o master.wav
+          # A WAV as long as the mix, with a few chunks of its own in the header, and other samples
+          test "$(head -c 4 master.wav)" = RIFF
+          size="$(stat -c %s mix.wav)"
+          test "$(stat -c %s master.wav)" -ge "$size"
+          test "$(stat -c %s master.wav)" -le "$((size + 4096))"
+          if cmp -s mix.wav master.wav; then exit 1; fi
+      - name: Stop the container the way Docker does
+        run: |
+          docker stop mgw-ci
+          test "$(docker inspect -f '{{.State.ExitCode}}' mgw-ci)" = 0
+          if docker logs mgw-ci 2>&1 | grep Traceback; then exit 1; fi
+      - name: Remove the container and its volume
+        if: always()
+        run: |
+          docker rm -f mgw-ci
+          docker volume rm -f mgw-ci-data
