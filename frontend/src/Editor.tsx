@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { ApiError, checkFiles, defaults, newKey, startJob, upload } from "./api"
 import type { Selection, Settings, Side, Ticket } from "./api"
-import { Cassette } from "./Cassette"
+import { Setup } from "./Cassette"
 import type { Track } from "./Cassette"
 import { canReupload, draft, inputs, markExpired, remember, retryExpired } from "./session"
 import type { Keep } from "./session"
@@ -153,9 +153,13 @@ export function Editor({ keep: initialKeep, tracks, change, initialSettings, max
   }
 
   return (
-    <>
-      <p className={s.subtitle} role="status">
-        {!tracks.length ? "Master a track or a whole album."
+    <Setup tracks={tracks} actions={{ choose, remove, settings, configure }} locked={pending || !!retry || !!check}
+      notice={notice}
+      afterActions={back && (
+        <button className={`${s.link} ${s.previous}`} onClick={back} disabled={pending || !!retry}>Back to previous results</button>
+      )}
+      subtitle={
+        !tracks.length ? "Master a track or a whole album."
           : check === "pending" ? "Checking saved files..."
           : check === "retry" ? "Could not check the saved files."
           : over ? "Choose up to " + maxFiles + " tracks in total."
@@ -165,31 +169,24 @@ export function Editor({ keep: initialKeep, tracks, change, initialSettings, max
           : !both ? (mixes ? "Add a reference on the right." : "Add your mix on the left.")
           : album ? <>{count(mixes, "mix")} + {profile ? "1 profile" : count(refs, "reference")} &rarr; {count(mixes, "master")}</>
           : settings.float32 ? "Get 16-bit, 24-bit and 32-bit float WAVs."
-          : "Get both 16-bit and 24-bit WAVs."}
-      </p>
-      <Cassette tracks={tracks} actions={{ choose, remove, settings, configure }} locked={pending || !!retry || !!check} />
-      {notice && <p className={s.problem} role="alert">{notice}</p>}
-      <div className={s.actions}>
-        {check === "retry" ? (
-          <>
-            <button className={s.primary} onClick={() => setCheck("pending")}>Retry</button>
-            <button className={s.link} onClick={reset}>Start fresh</button>
-          </>
-        ) : hasExpiredUploads ? (
-          <button className={s.primary} onClick={() => {
-            setNotice("")
-            change(retryExpired)
-          }}>Upload again</button>
-        ) : both && (
-          <button className={s.primary} disabled={!ready || pending} onClick={master}>
-            {retry ? "Retry request" : mixes === 1 ? "Master my mix" : "Master " + count(mixes, "mix")}
-            <Icon name="arrow" />
-          </button>
-        )}
-      </div>
-      {back && (
-        <button className={`${s.link} ${s.previous}`} onClick={back} disabled={pending || !!retry}>Back to previous results</button>
+          : "Get both 16-bit and 24-bit WAVs."
+      }>
+      {check === "retry" ? (
+        <>
+          <button className={s.primary} onClick={() => setCheck("pending")}>Retry</button>
+          <button className={s.link} onClick={reset}>Start fresh</button>
+        </>
+      ) : hasExpiredUploads ? (
+        <button className={s.primary} onClick={() => {
+          setNotice("")
+          change(retryExpired)
+        }}>Upload again</button>
+      ) : both && (
+        <button className={s.primary} disabled={!ready || pending} onClick={master}>
+          {retry ? "Retry request" : mixes === 1 ? "Master my mix" : "Master " + count(mixes, "mix")}
+          <Icon name="arrow" />
+        </button>
       )}
-    </>
+    </Setup>
   )
 }

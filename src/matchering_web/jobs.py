@@ -189,6 +189,8 @@ class Details:
     reported: str | None = None
     code: int | None = None
     text: str | None = None
+    # A missing profile must not interrupt measurement of the two audio files.
+    profile_error: str | None = None
     # What the measuring process sent, before the server made sense of it
     outcome: dict[str, object] | None = None
 
@@ -711,12 +713,10 @@ class JobManager:
             if job.exported is None and not job.shared and job.references:
                 # Only a single pair from audio has no profile yet
                 task = replace(task, reference=job.references[0].path, profile=job.folder.profile)
-        # False when the profile was tried, True when the disk is full, None when that could not be found out
-        no_room: bool | None = False
         if task.reference is not None:
             no_room = self._no_room(PROFILE_BYTES)
             if no_room is not False:
-                # The loudness does not depend on the profile, so it is measured all the same
+                request.profile_error = NO_PROFILE_ROOM if no_room else NO_PROFILE
                 task = replace(task, reference=None, profile=None)
         try:
             receiver, process = self._start(self.measurer, task, job)
@@ -728,9 +728,9 @@ class JobManager:
         except Exception:
             logger.exception("%s: the measurements could not run", what)
             self._stop_process(job)
-            self._settle_details(request, no_room, None)
+            self._settle_details(request, None)
             return
-        self._settle_details(request, no_room, process.exitcode)
+        self._settle_details(request, process.exitcode)
 
     def _no_room(self, needed: int) -> bool | None:
         """Check room for an optional output. Return None if the disk query failed."""
@@ -740,7 +740,7 @@ class JobManager:
             logger.exception("The free space of the disk could not be read")
             return None
 
-    def _settle_details(self, request: Details, no_room: bool | None, exitcode: int | None) -> None:
+    def _settle_details(self, request: Details, exitcode: int | None) -> None:
         """Turn what the measuring process left into the state of its request. The job is not touched."""
         job, item = request.job, request.item
         what = f"Job {job.job_id}, mix {item.target.file_id}"
@@ -762,7 +762,7 @@ class JobManager:
                 if request.after is None:
                     problems.append(NO_AFTER)
                 if job.exported is None and not job.shared and job.references:
-                    problems += self._export_profile(job, outcome, no_room)
+                    problems.append(request.profile_error or (NO_PROFILE_ROOM if self._no_room(0) else NO_PROFILE))
             request.state = State.FAILED if problems else State.DONE
             request.error = " ".join(problems) or None
         if not heard:
@@ -777,24 +777,23 @@ class JobManager:
                 if isinstance(trouble, str):
                     logger.error("%s: %s\n%s", what, lost, trouble)
 
-    def _export_profile(self, job: Job, outcome: dict[str, object], no_room: bool | None) -> list[str]:
-        """Call with the lock held: link the profile that Details made for a single pair, or say why there is none.
-
-        A disk that could not be asked is not called full. Whatever fails here costs the link and nothing else.
-        """
-        if no_room is not False:
-            return [NO_PROFILE_ROOM if no_room else NO_PROFILE]
-        exported = profile_output(job.folder.profile, job.references) if outcome.get("profile") is True else None
-        if exported is None:
-            return [NO_PROFILE_ROOM if self._no_room(0) else NO_PROFILE]
+    def _export_profile(self, request: Details) -> None:
+        """Publish the validated profile of a single pair while loudness is still being measured."""
+        job = request.job
+        if request.profile_error or job.exported is not None or job.shared or not job.references:
+            return
         try:
-            # Listed before the job shows the link, so a link never comes ahead of its file
+            if not self._storage.ready(job.folder):
+                return
+            exported = profile_output(job.folder.profile, job.references)
+            if exported is None:
+                return
             self._storage.publish(job.folder, {"profile": exported})
-        except OSError:
+        except Exception as error:
             logger.exception("Job %s: the reference profile could not be linked", job.job_id)
-            return [NO_PROFILE]
+            request.profile_error = NO_PROFILE if isinstance(error, OSError) else FAILED_DETAILS
+            return
         job.exported = exported
-        return []
 
     def _fail(self, request: Details) -> None:
         """End a request after an error on the server side. The mastering of its job is over and is not touched."""
@@ -901,6 +900,8 @@ class JobManager:
                 owner.reference = next((file for file in owner.references if file.path == value), None)
             elif kind in ("stage", "warning") and isinstance(owner, Item):
                 owner.log(kind, value)
+            elif kind == "profile" and isinstance(owner, Details):
+                self._export_profile(owner)
             elif kind == "measured" and isinstance(owner, Details):
                 owner.outcome, owner.reported = value, kind
             elif kind == "nograph" and isinstance(owner, Item):

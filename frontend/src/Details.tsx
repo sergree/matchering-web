@@ -2,7 +2,7 @@
 // GPLv3, see LICENSE for more details.
 
 import { memo, useEffect, useState } from "react"
-import { fetchReport, requestDetails } from "./api"
+import { fetchReport } from "./api"
 import type { Item, Report } from "./api"
 import { eqPlot, frequencyX } from "./eq"
 import { Icon } from "./Icon"
@@ -76,15 +76,16 @@ function Graph({ url, open, eqOff }: { url?: string; open: boolean; eqOff: boole
 
 type Props = {
   open: boolean
-  jobId: string
+  measure: (id: string, signal: AbortSignal) => Promise<unknown>
+  profileName?: string
   item: Item
   eqOff: boolean
   profile?: string
   imported: boolean
-  refresh: () => void
+  refresh?: () => void
 }
 
-export function Details({ open, jobId, item, eqOff, profile, imported, refresh }: Props) {
+export function Details({ open, measure, item, eqOff, profile, profileName, imported, refresh }: Props) {
   const [failed, setFailed] = useState(false)
   const { target_id, details } = item
   const requested = !!details
@@ -95,16 +96,16 @@ export function Details({ open, jobId, item, eqOff, profile, imported, refresh }
     if (!open || requested || failed) return
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
-    requestDetails(jobId, target_id, signal).then(
-      () => { if (!controller.signal.aborted) refresh() },
+    measure(target_id, signal).then(
+      () => { if (!controller.signal.aborted) refresh?.() },
       () => {
         if (controller.signal.aborted) return
         setFailed(true)
-        refresh()
+        refresh?.()
       },
     )
     return () => controller.abort()
-  }, [jobId, target_id, open, requested, refresh, failed])
+  }, [measure, target_id, open, requested, refresh, failed])
 
   return (
     <section className={s.panel} aria-label="Track details">
@@ -132,7 +133,7 @@ export function Details({ open, jobId, item, eqOff, profile, imported, refresh }
         )}
       </div>
       {!imported && (profile || pending) && (
-        <a className={s.profile} href={profile} download={!!profile} aria-disabled={!profile}>
+        <a className={s.profile} href={profile} download={profile && profileName ? profileName : !!profile} aria-disabled={!profile}>
           <Icon name="download" />Save reference profile
         </a>
       )}

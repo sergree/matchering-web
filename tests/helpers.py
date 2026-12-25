@@ -275,11 +275,20 @@ LOST_MIX = "Traceback (most recent call last): the mix could not be read"
 LOST_MASTER = "Traceback (most recent call last): the master could not be read"
 
 
-def finish(task, sender):
-    outcome = {"before": BEFORE, "after": AFTER, "failures": {}}
+def publish_profile(task, sender):
     if task.reference is not None:
         shutil.copyfile(TEMPLATE, task.profile)
-        outcome["profile"] = True
+        sender.send(("profile", None))
+
+
+def hold_after_profile(task, sender):
+    publish_profile(task, sender)
+    time.sleep(300)
+
+
+def finish(task, sender):
+    outcome = {"before": BEFORE, "after": AFTER, "failures": {}}
+    publish_profile(task, sender)
     sender.send(("measured", outcome))
     sender.close()
 
@@ -309,9 +318,7 @@ def crash(task, sender):
 def no_loudness(task, sender):
     """Measure neither half, make the profile all the same, and say why each half is missing."""
     outcome = {"failures": {"before": LOST_MIX, "after": LOST_MASTER}}
-    if task.reference is not None:
-        shutil.copyfile(TEMPLATE, task.profile)
-        outcome["profile"] = True
+    publish_profile(task, sender)
     sender.send(("measured", outcome))
     sender.close()
 
@@ -319,9 +326,7 @@ def no_loudness(task, sender):
 def no_before(task, sender):
     """The mix cannot be read again; its master and the profile can."""
     outcome = {"after": AFTER, "failures": {"before": LOST_MIX}}
-    if task.reference is not None:
-        shutil.copyfile(TEMPLATE, task.profile)
-        outcome["profile"] = True
+    publish_profile(task, sender)
     sender.send(("measured", outcome))
     sender.close()
 
@@ -329,9 +334,7 @@ def no_before(task, sender):
 def no_after(task, sender):
     """The master cannot be read; the mix and the profile can."""
     outcome = {"before": BEFORE, "failures": {"after": LOST_MASTER}}
-    if task.reference is not None:
-        shutil.copyfile(TEMPLATE, task.profile)
-        outcome["profile"] = True
+    publish_profile(task, sender)
     sender.send(("measured", outcome))
     sender.close()
 
@@ -344,7 +347,8 @@ def no_profile(task, sender):
 
 def false_profile(task, sender):
     """Say that the profile was saved, and leave none of it."""
-    outcome = {"before": BEFORE, "after": AFTER, "profile": True}
+    sender.send(("profile", None))
+    outcome = {"before": BEFORE, "after": AFTER}
     sender.send(("measured", outcome))
     sender.close()
 '''

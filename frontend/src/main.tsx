@@ -9,7 +9,8 @@ import type { Track } from "./Cassette"
 import { Dialog } from "./Dialog"
 import { Editor } from "./Editor"
 import { Icon } from "./Icon"
-import { Waves } from "./Waves"
+import { Frame } from "./Frame"
+import { Help } from "./Help"
 import { Results } from "./Results"
 import { remember, restore } from "./session"
 import type { Keep } from "./session"
@@ -17,24 +18,15 @@ import { changeScreen } from "./transition"
 import { checkForUpdates, updateGuide } from "./updates"
 import s from "./App.module.css"
 
-function Help() {
+function LocalHelp() {
   return (
-    <Dialog label="Help" title="Two reels, one master per mix." className={s.help} trigger={<><Icon name="help" /> Help</>}>
-      <p>Add <strong>your mixes</strong> on the left and a <strong>reference</strong> with the sound you want on the right. Multiple references get equal weight.</p>
-      <p>Select a file name to replace it. For a gentler match, open the sliders beside the cassette and lower <strong>EQ strength</strong>.</p>
-      <p>Press <strong>Master</strong>. Compare <strong>A</strong> (original) and <strong>B</strong> (mastered), then download individual WAVs or the whole album as a ZIP.</p>
-      <p>Open <strong>Details</strong> to compare loudness and see the EQ applied to your mix. Max limiter reduction shows the biggest volume cut the limiter made.</p>
-      <p>Save a reference profile in Details to reuse that sound. Next time, drop the .mgprofile file on the right.</p>
+    <Help guide={
+      <a href="https://github.com/sergree/matchering-web#readme" target="_blank" rel="noreferrer">
+        Web guide <span aria-hidden="true">&#8599;</span>
+      </a>
+    }>
       <p>Your audio stays on the computer running Matchering Web. Uploads can expire before the download links do.</p>
-      <nav>
-        <a href="https://github.com/sergree/matchering/wiki/FAQ" target="_blank" rel="noreferrer">
-          Matchering FAQ <span aria-hidden="true">&#8599;</span>
-        </a>
-        <a href="https://github.com/sergree/matchering-web#readme" target="_blank" rel="noreferrer">
-          Web guide <span aria-hidden="true">&#8599;</span>
-        </a>
-      </nav>
-    </Dialog>
+    </Help>
   )
 }
 
@@ -98,13 +90,6 @@ function App() {
       .then(response => response.ok ? response.json() : undefined)
       .then(setVersions)
       .catch(() => setVersions(undefined))
-    const prevent = (event: DragEvent) => event.preventDefault()
-    window.addEventListener("dragover", prevent)
-    window.addEventListener("drop", prevent)
-    return () => {
-      window.removeEventListener("dragover", prevent)
-      window.removeEventListener("drop", prevent)
-    }
   }, [])
 
   function showJob(next: Ticket) {
@@ -128,30 +113,14 @@ function App() {
   }
 
   return (
-    <>
-      <header className={s.top}>
-        <div className={s.mark}>Web</div>
-        <a href="https://github.com/sergree/matchering" target="_blank" rel="noreferrer"
-          className={s.github} aria-label="Matchering on GitHub">
-          GitHub <span aria-hidden="true">&#8599;</span>
-        </a>
-        <Help />
-      </header>
-      <main className={s.main} ref={main} tabIndex={-1}
-        data-empty={!!editor && tracks.length === 0}>
-        <Waves />
-        <h1><strong>Match</strong>ering</h1>
-        {editor ? (
-          <Editor keep={editor.keep} initialSettings={editor.settings} tracks={tracks} change={setTracks}
-            maxFiles={versions?.max_files} submit={showJob}
-            back={ticket ? () => showJob(ticket) : undefined} />
-        ) : ticket && <Results key={ticket.jobId} ticket={ticket} edit={edit} />}
-      </main>
-      <footer className={s.bottom}>
-        <span>by <a href="https://github.com/sergree" target="_blank" rel="noreferrer">Sergree</a></span>
-        {versions && <Updates versions={versions} />}
-      </footer>
-    </>
+    <Frame main={main} empty={!!editor && tracks.length === 0} help={<LocalHelp />}
+      versions={versions && <Updates versions={versions} />}>
+      {editor ? (
+        <Editor keep={editor.keep} initialSettings={editor.settings} tracks={tracks} change={setTracks}
+          maxFiles={versions?.max_files} submit={showJob}
+          back={ticket ? () => showJob(ticket) : undefined} />
+      ) : ticket && <Results key={ticket.jobId} ticket={ticket} edit={edit} />}
+    </Frame>
   )
 }
 

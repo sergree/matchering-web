@@ -198,7 +198,11 @@ test("the failing reference is identified for a pair and for an album", () => {
   assert.equal(issues({ items: [{ ...item, error: { code: 4107 } }] }, imported)[0].file, "Mix.wav")
   const album = { items: [], error: { ...error, reference_id: "r" } }
   assert.equal(issues(album, [...tracks, { id: "r2" }])[0].file, "Quiet.wav")
-  assert.equal(issues({ items: [{...item, error: { code: 4005 }}] }, tracks)[0].file, "Mix.wav")
+  const duplicate = { ...item, error: { code: 4005, message: "Same audio" } }
+  const [problem] = issues({ items: [duplicate] }, [...tracks, { ...tracks[1], id: "r2" }])
+  assert.equal(problem.file, "Mix.wav")
+  assert.equal(problem.code, 4005)
+  assert.match(problem.message, /both reels.*matching reference/)
 })
 
 test("the waveform includes peaks from both channels and the final sample", () => {

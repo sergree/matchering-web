@@ -57,12 +57,12 @@ export function Advanced({ settings, change, locked }: Props) {
             onChange={event => change({ ...settings, eq_strength: event.target.valueAsNumber / 100 })} />
         </label>
         <label className={s.toggle}>
-          <span>Dither<small>16-bit and 24-bit WAVs</small></span>
+          <span>Dither<small>16-bit and 24-bit WAVs.</small></span>
           <input type="checkbox" role="switch" checked={settings.dither} disabled={locked}
             onChange={event => change({ ...settings, dither: event.target.checked })} />
         </label>
         <label className={s.toggle}>
-          <span>Extra 32-bit float WAV<small>For editing. Peaks may exceed 0&nbsp;dBFS.</small></span>
+          <span>Extra 32-bit float WAV<small>No final limiter. Peaks may exceed 0&nbsp;dBFS.</small></span>
           <input type="checkbox" role="switch" checked={settings.float32} disabled={locked}
             onChange={event => change({ ...settings, float32: event.target.checked })} />
         </label>

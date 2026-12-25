@@ -1,0 +1,186 @@
+:global(.boot), .failure {
+  margin: auto;
+  width: min(91%, 460px);
+  text-align: center;
+  font-size: 1.12rem;
+  color: var(--muted);
+}
+:global(.boot)::before {
+  content: "";
+  display: block;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 18px;
+  background: var(--gold);
+  mask: url("../assets/reel.svg") center / contain no-repeat;
+  animation: turning 1.8s linear infinite;
+}
+@keyframes turning { to { transform: rotate(360deg); } }
+.download {
+  width: min(210px, 80%);
+  margin: 14px auto 0;
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  color: var(--gold);
+  font-size: .94rem;
+  font-variant-numeric: tabular-nums;
+}
+.download progress {
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  background: var(--border);
+  border: none;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.download progress::-webkit-progress-bar { background: transparent; }
+.download progress::-webkit-progress-value { background: var(--gold); border-radius: 6px; }
+.download progress::-moz-progress-bar { background: var(--gold); border-radius: 6px; }
+.failure p { margin: 12px auto 24px; }
+.failure nav { display: flex; justify-content: center; gap: 20px; align-items: center; flex-wrap: wrap; }
+.failure h2 { color: var(--white); }
+.mode {
+  display: flex;
+  justify-content: center;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.badge {
+  display: inline-flex;
+  position: relative;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 12px;
+  font-size: .89rem;
+  white-space: nowrap;
+  transition: color .18s;
+}
+.badge::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: #68dfa0;
+  box-shadow: 0 0 8px #64e69a75;
+  border-radius: 50%;
+}
+.badge::after {
+  content: "";
+  position: absolute;
+  inset: 5px 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.badge:hover, .badge:focus-visible { color: var(--white); }
+.badge:focus-visible { outline-offset: -2px; }
+.more { margin-top: 12px; }
+.more summary {
+  display: flex;
+  align-items: center;
+  gap: .4em;
+  cursor: pointer;
+  color: var(--gold);
+}
+.more summary::-webkit-details-marker { display: none; }
+.more summary svg { transform: rotate(-90deg); transition: transform var(--shift); }
+.more[open] summary svg { transform: none; }
+.more::details-content {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--shift), opacity .2s, content-visibility var(--shift) allow-discrete;
+}
+.more[open]::details-content { grid-template-rows: 1fr; opacity: 1; }
+.more > div { min-height: 0; overflow: hidden; }
+.memory {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .94rem;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.memory caption { text-align: left; margin: 16px 0 6px; color: var(--muted); }
+.memory td, .memory th { border-bottom: 1px solid var(--border); padding-block: 4px; }
+.memory td:last-child, .memory th:last-child { text-align: right; }
+.message {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--shift), opacity var(--shift), visibility var(--shift);
+}
+.message[inert] { grid-template-rows: 0fr; opacity: 0; visibility: hidden; }
+.message > div { min-height: 0; overflow: hidden; }
+.message p:has(> .notice) { margin: 10px auto 0; color: var(--muted); font-size: .92rem; }
+.master { display: grid; }
+.master span {
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  transition: opacity .18s ease;
+}
+.master > span[aria-hidden=true] { opacity: 0; }
+.narrow { display: none; }
+@media (max-width: 640px) {
+  .wide { display: none; }
+  .narrow { display: inline; }
+  header:has(.mode) { column-gap: 12px; flex-wrap: nowrap; }
+  .badge { padding-inline: 9px; gap: 6px; }
+}
+@media (max-width: 515px) {
+  header:has(.mode) > button > span { display: none; }
+  header:has(.mode) { column-gap: 4px; }
+  header:has(.mode) > button { width: 44px; margin-right: -10px; }
+}
+@media (max-width: 415px) {
+  header:has(.mode) { width: calc(100% - 24px); font-size: .9rem; }
+  header:has(.mode) > a > span { display: none; }
+  .badge { font-size: .82rem; }
+}
+@media (max-width: 365px) {
+  .badge svg { display: none; }
+}
+@media (min-width: 780px) {
+  :global(#root):has(.mode) { padding-block: 48px; transition: padding-block var(--shift); }
+}
+@media (min-width: 780px) and (max-height: 800px) {
+  :global(#root):has(.mode) > main[data-empty=false] { --inset: 6px; }
+}
+@media (min-width: 780px) and (max-height: 840px) {
+  /* Leave room for a file name and a two-line error below Master on short screens. */
+  :global(#root) > main:has(.master):has(.message [role=alert]):not(:has(.notice)) {
+    --tape: clamp(288px, 46dvh, 440px);
+    --gap: 11px;
+    --space: 10px;
+  }
+  .message > div > p:not(:has(.notice)) { margin-block: 6px 12px; font-size: .94rem; }
+}
+@media (min-width: 780px) and (max-width: 1040px) and (max-height: 660px) {
+  :global(#root):has(.mode) { padding-bottom: 0; }
+  :global(#root):has([data-limited=true]) > footer { position: absolute; }
+  /* Match Local's empty layout. In landscape, spend the space below the tape first. */
+  :global(#root):has(.mode):has(main[data-empty=true]) {
+    padding-block: 0 44px;
+    &::before, &::after { content: ""; flex: 1 0 0; }
+    &::before { min-height: 40px; }
+    @media (max-height: 420px) {
+      padding-bottom: 8px;
+      & > main { --tape: clamp(280px, 80dvh, 320px); }
+    }
+  }
+}
+@media (min-width: 780px) and (max-height: 710px) {
+  /* Master fits between the footer's two corners on short screens. */
+  :global(#root):has([data-limited=true] li) { padding-bottom: 24px; }
+  .message > div > p:has(.notice) { margin-bottom: 18px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :global(#root):has(.mode) > :is(header, main, footer), .failure { animation: appear .32s ease; }
+  .download progress::-webkit-progress-value { transition: width .15s ease-out; }
+  .badge::before { animation: pulse 3.8s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .57; } }
+  @keyframes appear { from { opacity: 0; } }
+}

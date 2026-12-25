@@ -37,7 +37,9 @@ export function useJob(id: string) {
         setOffline(false)
         const measuring = next.items.some(item => item.details?.state === "queued" || item.details?.state === "running")
         if (!finished(next) || measuring) {
-          timer = window.setTimeout(poll, 650)
+          // A single pair can offer its profile before either loudness measurement is ready.
+          const waitingForProfile = !next.profile && next.items.length === 1 && next.items[0].details?.state === "running"
+          timer = window.setTimeout(poll, waitingForProfile ? 200 : 650)
         } else if (next.expires_at) {
           const until = Date.parse(next.expires_at) - Date.now()
           timer = window.setTimeout(poll, Math.max(10000, Math.min(until + 100, 2147483647)))
