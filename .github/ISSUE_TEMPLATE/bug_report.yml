@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a problem with Matchering Web.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the result you got and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce it?
+      description: Describe the steps. For audio problems, include the file formats, track lengths and sample rates if known. Keep private recordings out of the report.
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: How did you run Matchering Web?
+      options:
+        - Browser (WebAssembly)
+        - Local (uvx or Python)
+        - Local (Docker)
+        - Other or unsure
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and operating system
+      placeholder: "Firefox on Windows 11"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Core and Web versions
+      description: If the app opens, copy both versions from the bottom of the page.
+  - type: textarea
+    id: log
+    attributes:
+      label: Error message or log
+      description: Paste any error text from the app, browser console or terminal. Remove file names, private paths, cookies and download links.
+      render: text

@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["unicorn", "typescript", "oxc", "react"],
+  "rules": {
+    "react/rules-of-hooks": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/Player.tsx", "src/browser/main.tsx", "src/browser/useEngine.ts"],
+      "rules": { "react/set-state-in-effect": "off" }
+    },
+    {
+      "files": ["src/Results.tsx"],
+      "rules": { "react/purity": "off" }
+    }
+  ]
+}

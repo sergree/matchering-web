@@ -6,7 +6,8 @@ import { join } from "node:path"
 import { defineConfig, type Plugin } from "vite"
 import { notices } from "./notices.ts"
 
-const api = "http://127.0.0.1:8360"
+// The string shorthand rewrites Host to port 8360. Local checks it against the page's Origin.
+const api = { target: "http://127.0.0.1:8360", changeOrigin: false }
 
 // Only the official site opts in to indexing. Keep self-hosted copies independent of GitHub Pages.
 const pages: Plugin = {
