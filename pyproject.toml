@@ -16,6 +16,13 @@ maintainers = [
     { name = "Sergey Grishakov", email = "sergree@vk.com" },
 ]
 requires-python = ">=3.11"
+classifiers = [
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
 dependencies = [
     "fastapi>=0.168.4",
     "matchering==2.1.0.dev0",

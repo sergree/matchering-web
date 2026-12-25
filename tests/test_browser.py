@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 import matchering as mg
@@ -142,6 +143,27 @@ def test_profile_write_failure_does_not_cost_the_master_or_measurements(browser,
     assert set(browser.session.details()["levels"]) == {"before", "after"}
 
 
+def test_only_the_official_browser_page_is_listed() -> None:
+    pages = BRIDGE.parents[3] / "build" / "pages"
+    if not (pages / "index.html").exists():
+        pytest.skip("Run npm run build:pages to check the official page")
+
+    address = "https://sergree.github.io/matchering-web/"
+    html = (pages / "index.html").read_text(encoding="utf-8")
+    assert "noindex" not in html and f'rel="canonical" href="{address}"' in html
+    assert f'property="og:url" content="{address}"' in html
+    assert 'name="twitter:card" content="summary_large_image"' in html
+    for field in ("og:image", "twitter:image"):
+        assert f'"{field}" content="{address}share.png"' in html
+        assert f'"{field}:alt" content="' in html
+    image = (pages / "share.png").read_bytes()
+    assert image[:8] == b"\x89PNG\r\n\x1a\n"
+    assert (int.from_bytes(image[16:20]), int.from_bytes(image[20:24])) == (1200, 630)
+    sitemap = ET.parse(pages / "sitemap.xml")
+    assert [loc.text for loc in sitemap.findall(".//{*}loc")] == [address]
+    assert (pages / "third-party-notices.txt").stat().st_size > 0
+
+
 def test_separate_static_builds() -> None:
     local = Path(matchering_web.__file__).parent / "static"
     browser = BRIDGE.parents[3] / "build" / "browser"
@@ -155,7 +177,12 @@ def test_separate_static_builds() -> None:
     assert "/ui.json" in installed and "jsdelivr" not in installed
     assert not list(local.rglob("*.zip"))
     page = (browser / "index.html").read_text(encoding="utf-8")
-    assert "./assets/" in page and "Loading the audio engine" in page
+    assert "./assets/" in page and "No installation required" in page
+    assert "matchering-web#run-locally" in page
+    for directory in (local, browser):
+        html = (directory / "index.html").read_text(encoding="utf-8")
+        assert "noindex" in html and "canonical" not in html and "og:image" not in html
+        assert not (directory / "share.png").exists() and not (directory / "sitemap.xml").exists()
     (archive,) = (browser / "assets").glob("core-*.zip")
     with ZipFile(archive) as core:
         for package in ("matchering", "matchering_lowess", "matchering_resampler"):

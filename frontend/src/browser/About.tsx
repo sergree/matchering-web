@@ -8,7 +8,7 @@ import { Help } from "../Help"
 import s from "./Browser.module.css"
 
 export function Local({ children = "Run locally", label }: { children?: ReactNode; label?: string }) {
-  return <a href="https://github.com/sergree/matchering-web#readme" target="_blank" rel="noreferrer"
+  return <a href="https://github.com/sergree/matchering-web#run-locally" target="_blank" rel="noreferrer"
     title={label}>
     {children} <span aria-hidden="true">↗</span>
   </a>
@@ -28,7 +28,7 @@ function Memory() {
           <tr><td>10 min</td><td>10 min</td><td>4.1 GB</td></tr>
         </tbody>
       </table>
-      <p>Usage varies by device. Even small MP3s expand in memory. The extra 32-bit WAV adds about 200 MiB for a 10-minute mix.</p>
+      <p>Low memory can close this tab. Even small MP3s expand in memory. The extra 32-bit WAV adds about 200 MiB for a 10-minute mix.</p>
     </>
   )
 }
@@ -38,8 +38,8 @@ export function Mode() {
     <div className={s.mode}>
       <Dialog label="Browser · WebAssembly" title="Mastering in your browser" className={s.badge}
         trigger={<><span><span className={s.wide}>Browser · </span>WebAssembly</span><Icon name="info" /></>}>
-        <p><strong>Your audio stays on this device.</strong> Once the engine loads, you can master tracks offline.
-          Save your masters before refreshing or closing this tab.</p>
+        <p><strong>Your audio stays on this device.</strong> Your browser downloads the engine from this site and jsDelivr.
+          Once it loads, you can master offline. Save your results before closing or refreshing this tab.</p>
         <p>Choose one mix and up to three references. Each track can be up to <strong>10 minutes</strong> and <strong>256 MiB</strong>.
           For larger sets, use a saved profile with up to 39 references (5 MiB).</p>
         <Memory />
@@ -51,9 +51,9 @@ export function Mode() {
 
 export function BrowserHelp() {
   return (
-    <Help single guide={<Local>Run locally with uvx or Docker</Local>}>
+    <Help single guide={<Local>Run locally</Local>}>
       <p>Use mono or stereo WAV, FLAC or MP3 at 44.1 or 48 kHz. Each track can be up to 10 minutes and 256 MiB.</p>
-      <p>Low memory can close this tab. Save your masters before refreshing.</p>
+      <p>Save your masters before you close or refresh this tab.</p>
       <details className={s.more}>
         <summary><Icon name="down" />How much memory will I need?</summary>
         <div><Memory /></div>

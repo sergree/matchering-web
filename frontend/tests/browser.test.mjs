@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { readVerified } from "../src/browser/download.ts"
+import { base, download, readVerified } from "../src/browser/download.ts"
 import { defaults } from "../src/api.ts"
 import {
   errorSource, filename, fitSelection, measurementResult, selectionProblem, validSettings, validSources,
@@ -27,6 +27,19 @@ test("engine progress counts streamed bytes and rejects damaged or substituted f
     await assert.rejects(readVerified(new Response(data), pin, () => {}))
   }
   await assert.rejects(readVerified(new Response("abc", { status: 404 }), pin, () => {}))
+})
+
+test("a failed engine download identifies the component and the host", async t => {
+  let failing
+  t.mock.method(globalThis, "fetch", url => url === failing ? Promise.resolve(new Response("", { status: 503 }))
+    : new Promise(() => {}))
+  for (const [file, description] of [
+    ["core.zip", /Matchering from this site/],
+    [base + "python_stdlib.zip", /Python standard library from jsDelivr/],
+  ]) {
+    failing = file
+    await assert.rejects(download("core.zip", [1, ""], () => {}), description)
+  }
 })
 
 function source(side, name) {

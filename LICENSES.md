@@ -1,6 +1,6 @@
 # Licenses and source code
 
-Matchering Web is [GPL-3.0-or-later](LICENSE). Open **Help → Licenses** for the notices shipped with your copy. Both editions include `third-party-notices.txt` next to `index.html`. The build reads the installed packages and the files in this repository. It makes no separate requests for licenses.
+Matchering Web is [GPL-3.0-or-later](LICENSE). Open **Help** and select **Licenses** for the notices shipped with your copy. Both editions include `third-party-notices.txt` next to `index.html`. The build reads the installed packages and the files in this repository. It makes no separate requests for licenses.
 
 ## Rebuild the app
 
@@ -20,6 +20,16 @@ uv build
 - **Browser** serves `build/browser/`. Its `assets/core-*.zip` includes the Python sources and licenses of [Matchering](https://github.com/sergree/matchering), matchering-lowess and matchering-resampler. The notices identify the versions and their sources.
 
 The client uses React, React DOM, Scheduler, Vite and Rolldown runtime helpers and the Ubuntu font. [The build](frontend/notices.ts) groups identical license texts and keeps every package name and version.
+
+### Serve Browser
+
+Follow the [build steps](#rebuild-the-app) above. For Browser alone, skip `npm run build` and `uv build`. From the repository root, serve the contents of `build/browser/` over HTTPS or test on localhost.
+
+```sh
+uv run --locked python -m http.server 8000 --bind 127.0.0.1 --directory build/browser
+```
+
+Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/). The files also work under a subdirectory. Keep the directory structure intact and use a URL ending in `/`. Opening `index.html` directly with `file://` won't work. The first launch needs access to jsDelivr.
 
 ## Browser engine
 
