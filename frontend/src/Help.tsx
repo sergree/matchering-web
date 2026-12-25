@@ -28,6 +28,10 @@ export function Help({ single, children, guide }: Props) {
           Matchering FAQ <span aria-hidden="true">&#8599;</span>
         </a>
         {guide}
+        <a href={import.meta.env.DEV ? "https://github.com/sergree/matchering-web/blob/develop/LICENSES.md" : "./third-party-notices.txt"}
+          target="_blank" rel="noreferrer">
+          Licenses <span aria-hidden="true">&#8599;</span>
+        </a>
       </nav>
     </Dialog>
   )

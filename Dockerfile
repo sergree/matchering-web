@@ -13,6 +13,7 @@ FROM node:24-slim AS interface
 WORKDIR /ui
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --ignore-scripts
+COPY LICENSE pyproject.toml /
 COPY frontend/ ./
 RUN npm run build
 

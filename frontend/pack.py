@@ -17,6 +17,10 @@ PACKAGES = ("matchering", "matchering-lowess", "matchering-resampler")
 def main() -> None:
     BUILD.mkdir(exist_ok=True)
     path = BUILD / "core.zip"
+    sources = [
+        "Matchering Core (GPL-3.0-or-later)",
+        "The core ZIP contains the Python sources and each package's license.",
+    ]
     with ZipFile(path, "w") as archive:
         for name in PACKAGES:
             package = distribution(name)
@@ -24,6 +28,17 @@ def main() -> None:
             files = {file.as_posix(): file for file in package.files or []}
             if f"{folder}/__init__.py" not in files:
                 raise ValueError(f"Missing package code for {name}")
+            license_text = package.read_text("licenses/LICENSE") or ""
+            if not license_text.strip() or not any(key.endswith(".dist-info/licenses/LICENSE") for key in files):
+                raise ValueError(f"Missing license for {name}")
+            origin = json.loads(package.read_text("direct_url.json") or "{}")
+            commit = origin.get("vcs_info", {}).get("commit_id")
+            source = (
+                f"https://github.com/sergree/matchering/tree/{commit}"
+                if commit
+                else f"https://pypi.org/project/{name}/{package.version}/"
+            )
+            sources.append(f"{name} {package.version}  {source}")
             for key, file in sorted(files.items()):
                 root = key.split("/")[0]
                 module = root == folder and key.endswith((".py", ".typed"))
@@ -41,6 +56,7 @@ def main() -> None:
         "integrity": "sha256-" + digest,
     }
     (BUILD / "versions.json").write_text(json.dumps(info), encoding="utf-8")
+    (BUILD / "core-notices.txt").write_text("\n".join(sources), encoding="utf-8")
 
 
 if __name__ == "__main__":

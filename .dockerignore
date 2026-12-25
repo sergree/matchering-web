@@ -10,6 +10,7 @@
 !frontend/package-lock.json
 !frontend/tsconfig.json
 !frontend/vite.config.ts
+!frontend/notices.ts
 !frontend/index.html
 !frontend/public/**
 !frontend/src/**

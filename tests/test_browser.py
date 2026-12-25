@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import matchering as mg
 import numpy as np
@@ -155,7 +156,24 @@ def test_separate_static_builds() -> None:
     assert not list(local.rglob("*.zip"))
     page = (browser / "index.html").read_text(encoding="utf-8")
     assert "./assets/" in page and "Loading the audio engine" in page
-    assert len(list((browser / "assets").glob("core-*.zip"))) == 1
+    (archive,) = (browser / "assets").glob("core-*.zip")
+    with ZipFile(archive) as core:
+        for package in ("matchering", "matchering_lowess", "matchering_resampler"):
+            (path,) = [p for p in core.namelist() if p.startswith(package + "-") and p.endswith("/licenses/LICENSE")]
+            assert b"GNU GENERAL PUBLIC LICENSE" in core.read(path)
     static = javascript(browser)
     assert "cdn.jsdelivr.net/pyodide/" in static
     assert not any(url in static for url in ("/ui.json", "/api/v1/", "api.github.com", "cloudflareinsights.com"))
+
+    libraries = (BRIDGE.parents[2] / "browser-libraries.txt").read_text(encoding="utf-8").strip()
+    for folder, code in ((local, installed), (browser, static)):
+        assert "./third-party-notices.txt" in code
+        assert not (folder / "bundled-licenses.json").exists()
+        notices = (folder / "third-party-notices.txt").read_text(encoding="utf-8")
+        assert (libraries in notices) == (folder == browser)
+        for name in ("react ", "react-dom ", "scheduler ", "vite ", "rolldown ", "@fontsource/ubuntu "):
+            assert name in notices
+        assert "Copyright (c) Meta Platforms" in notices and "Canonical Ltd" in notices
+        assert "GNU GENERAL PUBLIC LICENSE" in notices
+        for component in ("Pyodide", "OpenBLAS", "mpg123", "LAME", "matchering-resampler", "matchering-lowess"):
+            assert (component in notices) == (folder == browser)

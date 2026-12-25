@@ -64,4 +64,4 @@ Use an up-to-date Docker release. On [Docker Engine versions before 28](https://
 
 ---
 
-[Support Matchering on Tribute](https://web.tribute.tg/d/e85)
+[Licenses, source code and build instructions](https://github.com/sergree/matchering-web/blob/master/LICENSES.md) · [Support Matchering on Tribute](https://web.tribute.tg/d/e85)
