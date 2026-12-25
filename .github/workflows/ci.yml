@@ -36,6 +36,9 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
       - run: uv sync --locked
+      - name: Build the static Browser edition separately
+        working-directory: frontend
+        run: npm run build:browser
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
       - run: uv run --locked ty check

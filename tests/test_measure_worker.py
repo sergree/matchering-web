@@ -118,10 +118,21 @@ def pair_of(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
 
 def test_the_profile_of_a_single_pair_is_made_by_the_same_process(tmp_path: Path) -> None:
     mix, master, reference, profile = pair_of(tmp_path)
-    outcome = run(Measurement(str(mix), str(master), str(reference), str(profile)))
-    assert outcome["profile"] is True and outcome["failures"] == {}
-    assert set(outcome) == {"before", "after", "failures", "profile"}
-    assert len(mg.Profile.load(profile).analyses) == 1
+    task = Measurement(str(mix), str(master), str(reference), str(profile))
+    sent: list[tuple[str, Any]] = []
+    sender = cast("PipeEnd", SimpleNamespace(send=sent.append, close=lambda: None))
+
+    def before(_: Measurement) -> dict:
+        assert sent == [("profile", None)]
+        assert len(mg.Profile.load(profile).analyses) == 1
+        return {}
+
+    with patch("matchering_web.worker._before", before):
+        measure(task, sender)
+    assert [kind for kind, _ in sent] == ["profile", "measured"]
+    outcome = sent[-1][1]
+    assert outcome["failures"] == {}
+    assert set(outcome) == {"before", "after", "failures"}
 
 
 def test_a_profile_that_cannot_be_made_costs_nothing_but_itself(tmp_path: Path) -> None:

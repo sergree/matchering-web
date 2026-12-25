@@ -53,7 +53,7 @@
 .panel tbody th { text-align: left; }
 .panel th, .panel td { height: var(--row); padding: 0; }
 .panel button { color: var(--gold); min-height: 44px; }
-.profile { min-height: 44px; justify-content: center; margin: 6px auto -5px; border-top: 1px solid var(--border); }
+.profile { min-height: 44px; justify-content: center; margin: 6px auto -5px; border-top: 1px solid var(--border); transition: color .2s, opacity .2s; }
 .profile:not([href]) { color: var(--muted); opacity: .7; pointer-events: none; }
 @media (max-width: 360px) {
   .panel { font-size: .82rem; padding-inline: 12px; }

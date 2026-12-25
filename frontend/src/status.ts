@@ -52,6 +52,10 @@ export function progress(job: Job) {
   return job.items.length > 1 && i >= 0 ? "Mix " + (i + 1) + " of " + job.items.length + " / " + step : step
 }
 
+export function masteringError(code: number | undefined, message: string) {
+  return code === 4005 ? "This track is on both reels. Choose a different mix or remove the matching reference." : message
+}
+
 export function issues(job: Job, tracks: Input[]) {
   const name = (id?: string) => tracks.find(t => t.id === id)?.name
   const errors = []
@@ -62,7 +66,7 @@ export function issues(job: Job, tracks: Input[]) {
     const reference = tracks.length === 2 && tracks.every(t => t.referenceCount === undefined) &&
       Math.floor((item.error.code ?? 0) / 100) === 41
     const file = reference ? tracks.find(t => t.side === "reference")?.name : name(item.target_id)
-    errors.push({ file, ...item.error })
+    errors.push({ file, ...item.error, message: masteringError(item.error.code, item.error.message) })
   }
   return errors
 }

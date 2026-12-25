@@ -154,8 +154,7 @@ def analyze(task: Analysis, sender: "PipeEnd") -> None:
 def measure(task: Measurement, sender: "PipeEnd") -> None:
     """Measure one finished mix for its Details, and make the profile of a single pair. Nothing is mastered again.
 
-    The profile, the mix, and the master do not depend on each other: what fails costs itself and nothing
-    else. The outcome names only what was delivered; `failures` holds the traceback of each part that was not.
+    Send the finished profile before measuring either track. Each part can fail independently.
     """
     import matchering as mg
     import soundfile as sf
@@ -168,10 +167,11 @@ def measure(task: Measurement, sender: "PipeEnd") -> None:
         try:
             config = mg.Config(temp_folder=os.path.dirname(task.profile))
             mg.analyze(task.reference, config=config).save(task.profile)
-            outcome["profile"] = True
         except Exception:
             _remove(task.profile)
             failures["profile"] = traceback.format_exc()
+        else:
+            sender.send(("profile", None))
     try:
         outcome["before"] = _before(task)
     except Exception:

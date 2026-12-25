@@ -8,6 +8,7 @@ import { Icon } from "./Icon"
 import { clock } from "./status"
 import s from "./Player.module.css"
 
+const webAudio = typeof AudioContext !== "undefined" && typeof OfflineAudioContext !== "undefined"
 const columns = 100
 const baseline = Array<number>(columns).fill(2)
 
@@ -26,6 +27,7 @@ export function Player({ original, master }: { original: string; master: string 
   const [retry, setRetry] = useState(0)
 
   useLayoutEffect(() => {
+    if (!webAudio) return
     // Keep the bars for the transition, but release the old audio before the next paint.
     setClip(undefined)
     setFailed(false)
@@ -57,6 +59,11 @@ export function Player({ original, master }: { original: string; master: string 
     return () => window.clearInterval(interval)
   }, [playing, clip])
 
+  if (!webAudio) {
+    return <p role="status" className={s.unavailable}>
+      Previews need Web Audio. You can still download your WAVs.
+    </p>
+  }
   if (failed) {
     return <p role="status" className={s.unavailable}>
       Preview unavailable. You can still download the WAVs.{" "}

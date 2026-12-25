@@ -288,6 +288,27 @@ def test_a_measuring_process_that_ends_without_a_result_fails_only_its_request(
     assert code == 200 and again == status
 
 
+def test_a_finished_profile_is_downloadable_during_measurement_and_survives_interruption(
+    server: Server, measure: ModuleType
+) -> None:
+    api, jobs = server.api, server.jobs
+    job_id, target, _ = mastered(server)
+    expiry = api.status(job_id)["expires_at"]
+    jobs.measurer = measure.hold_after_profile
+    with processes_of(server) as started:
+        api.details(job_id, target)
+        until(lambda: "profile" in api.status(job_id))
+        running = api.status(job_id)
+        assert running["items"][0]["details"] == {"state": "running"}
+        assert api.client.get(running["profile"]).content == profile_bytes()
+    started[0].terminate()
+    started[0].join(10)
+    assert api.measured(job_id, 0) == {"state": "failed", "error": INTERRUPTED_DETAILS}
+    final = api.status(job_id)
+    assert final["profile"] == running["profile"] and final["expires_at"] == expiry
+    assert api.client.get(final["profile"]).content == profile_bytes()
+
+
 def test_a_partial_failure_keeps_what_worked(server: Server, measure: ModuleType) -> None:
     api, client, jobs = server.api, server.client, server.jobs
     # The profile cannot be saved: the loudness is measured all the same

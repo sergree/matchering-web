@@ -1,16 +1,16 @@
 // Copyright (C) 2016-2027 Sergree
 // GPLv3, see LICENSE for more details.
 
-import { useState } from "react"
+import { useCallback, useState } from "react"
 import type { ReactNode } from "react"
-import { defaults } from "./api"
+import { defaults, requestDetails } from "./api"
 import { Details } from "./Details"
 import { Dialog } from "./Dialog"
 import { Cassette } from "./Cassette"
 import { Icon } from "./Icon"
 import { Player } from "./Player"
 import { count, finished, issues, progress, trackNotes } from "./status"
-import type { Job, Settings, Ticket } from "./api"
+import type { Input, Job, Settings, Ticket } from "./api"
 import type { Keep } from "./session"
 import { useJob } from "./useJob"
 import s from "./App.module.css"
@@ -29,16 +29,18 @@ function DownloadTime({ expires }: { expires: string }) {
 }
 
 type DownloadProps = {
-  ticket: Ticket
+  tracks: Input[]
   job: Job
-  refresh: () => void
+  refresh?: () => void
+  measure: (id: string, signal: AbortSignal) => Promise<unknown>
+  filenames?: { mix: string; profile?: string }
   children: ReactNode
 }
 
-function Downloads({ ticket, job, refresh, children }: DownloadProps) {
+export function Downloads({ tracks, job, refresh, measure, filenames, children }: DownloadProps) {
   const [expanded, setExpanded] = useState(false)
   const [picked, setPicked] = useState("")
-  const mixes = ticket.tracks.filter(t => t.side === "mix")
+  const mixes = tracks.filter(t => t.side === "mix")
   const ready = job.items.filter(t => t.state === "done")
   const current = ready.find(t => t.target_id === picked) ?? ready[0]
   if (!current) return children
@@ -74,9 +76,15 @@ function Downloads({ ticket, job, refresh, children }: DownloadProps) {
           <Player original={current.preview_target} master={current.preview_result} />
         )}
         <div className={s.wav}>
-          <a className={s.primary} href={current.wav16} download><Icon name="download" />16-bit WAV</a>
-          <a className={s.primary} href={current.wav24} download><Icon name="download" />24-bit WAV</a>
-          {current.wav32 && <a className={s.primary} href={current.wav32} download><Icon name="download" />32-bit float</a>}
+          <a className={s.primary} href={current.wav16} download={filenames ? filenames.mix + " (Matchering 16-bit).wav" : true}><Icon name="download" />16-bit WAV</a>
+          <a className={s.primary} href={current.wav24} download={filenames ? filenames.mix + " (Matchering 24-bit).wav" : true}><Icon name="download" />24-bit WAV</a>
+          {current.wav32 && (
+            <a className={s.primary} href={current.wav32} download={filenames ? filenames.mix + " (Matchering 32-bit float).wav" : true}
+              title="For editing. No final limiter or normalization. Peaks may exceed 0 dBFS.">
+              <Icon name="download" />
+              <span>32-bit float<small>No limiter</small></span>
+            </a>
+          )}
         </div>
         <div className={s.tools}>
           {job.zip && (
@@ -93,9 +101,9 @@ function Downloads({ ticket, job, refresh, children }: DownloadProps) {
       </div>
       <div id="details" className={s.drawer} inert={!expanded}>
         <div>
-          <Details key={current.target_id} open={expanded} jobId={ticket.jobId} item={current}
+          <Details key={current.target_id} open={expanded} measure={measure} profileName={filenames?.profile} item={current}
             eqOff={job.settings?.eq_strength === 0} profile={job.profile}
-            imported={ticket.tracks.some(t => t.referenceCount !== undefined)} refresh={refresh} />
+            imported={tracks.some(t => t.referenceCount !== undefined)} refresh={refresh} />
         </div>
       </div>
       {children}
@@ -103,10 +111,42 @@ function Downloads({ ticket, job, refresh, children }: DownloadProps) {
   )
 }
 
+type AgainProps = {
+  edit: (keep: Keep) => void
+  failed?: boolean
+  ready: number
+  single?: boolean
+}
+
+export function Again({ edit, failed, ready, single }: AgainProps) {
+  const [again, setAgain] = useState(false)
+  return (
+    <div className={s.again}>
+      {failed && (
+        <button className={ready ? s.link : s.primary} onClick={() => edit("both")}>Edit tracks</button>
+      )}
+      <button className={s.link} aria-expanded={again} aria-controls="choices" onClick={() => setAgain(!again)}>
+        Master another <Icon name="down" />
+      </button>
+      <div id="choices" className={s.choices} inert={!again}>
+        <div>
+          <button onClick={() => edit("reference")}>Keep references</button>
+          <button onClick={() => edit("mix")}>{single ? "Keep mix" : "Keep mixes"}</button>
+          <button onClick={() => edit("none")}>Start fresh</button>
+        </div>
+      </div>
+      {ready > 0 && <a className={s.star} href="https://github.com/sergree/matchering" target="_blank" rel="noreferrer">
+        <Icon name="star" /> Star on GitHub
+      </a>}
+    </div>
+  )
+}
+
 export function Results({ ticket, edit: onEdit }: Props) {
   const { job, expired, offline, retry, stopping, cancel, cancelError } = useJob(ticket.jobId)
   const edit = (keep: Keep) => onEdit(keep, job?.settings ?? ticket.settings ?? defaults)
-  const [again, setAgain] = useState(false)
+  const measure = useCallback((id: string, signal: AbortSignal) =>
+    requestDetails(ticket.jobId, id, signal), [ticket.jobId])
   const name = (id?: string) => ticket.tracks.find(track => track.id === id)?.name
   const done = job && finished(job)
   const ready = job?.items.filter(t => t.state === "done").length ?? 0
@@ -155,27 +195,8 @@ export function Results({ ticket, edit: onEdit }: Props) {
           ))}
         </div>
       )}
-      {job && <Downloads ticket={ticket} job={job} refresh={retry}>
-        {done && (
-          <div className={s.again}>
-            {job.state !== "done" && (
-              <button className={ready ? s.link : s.primary} onClick={() => edit("both")}>Edit tracks</button>
-            )}
-            <button className={s.link} aria-expanded={again} aria-controls="choices" onClick={() => setAgain(!again)}>
-              Master another <Icon name="down" />
-            </button>
-            <div id="choices" className={s.choices} inert={!again}>
-              <div>
-                <button onClick={() => edit("reference")}>Keep references</button>
-                <button onClick={() => edit("mix")}>Keep mixes</button>
-                <button onClick={() => edit("none")}>Start fresh</button>
-              </div>
-            </div>
-            {ready > 0 && <a className={s.star} href="https://github.com/sergree/matchering" target="_blank" rel="noreferrer">
-              <Icon name="star" /> Star on GitHub
-            </a>}
-          </div>
-        )}
+      {job && <Downloads tracks={ticket.tracks} job={job} measure={measure} refresh={retry}>
+        {done && <Again edit={edit} failed={job.state !== "done"} ready={ready} />}
       </Downloads>}
     </>
   )
