@@ -1,0 +1,16 @@
+# Only what the image is built from: the package, its lock file, its texts, and the sources of the cassette
+*
+!Dockerfile
+!LICENSE
+!README.md
+!pyproject.toml
+!uv.lock
+!src/matchering_web/*.py
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/tsconfig.json
+!frontend/vite.config.ts
+!frontend/index.html
+!frontend/public/**
+!frontend/src/**
+!frontend/tests/**

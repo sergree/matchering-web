@@ -6,3 +6,4 @@
 import importlib.metadata
 
 __version__ = importlib.metadata.version("matchering-web")
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
