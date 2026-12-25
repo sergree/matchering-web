@@ -32,6 +32,7 @@ from .helpers import (
     library_message,
     near_twins,
     processes_of,
+    signal_of,
     silent_bytes,
     twins,
     wav_bytes,
@@ -228,6 +229,24 @@ def test_a_mix_that_is_a_reference_in_another_encoding_fails_alone(server: Serve
     mg.process(target=tmp_path / "near.wav", reference=files, results=[mg.pcm16(tmp_path / "out.wav")])
 
 
+def test_only_the_lossy_mix_gets_a_warning_even_with_an_mp3_reference(server: Server) -> None:
+    if not sf.check_format("MP3", "MPEG_LAYER_III"):
+        pytest.skip("This libsndfile cannot write MP3 test inputs")
+
+    def mp3(seed: int) -> bytes:
+        stream = io.BytesIO()
+        sf.write(stream, signal_of(2, seed, channels=2), RATE, format="MP3")
+        return stream.getvalue()
+
+    api = server.api
+    # Equal lengths make the worker read the MP3 mix twice, once to check for a copy and once to master it.
+    mixes = [api.upload("one.mp3", mp3(1)), api.upload("two.wav", stereo(2, 2))]
+    reference = api.upload("reference.mp3", mp3(3))
+    status = api.settled(api.start(mixes, reference)["job_id"])
+    assert status["state"] == "done"
+    assert [item.get("warnings") for item in status["items"]] == [[3004], None]
+
+
 def test_a_silent_mix_fails_with_its_own_code_and_the_others_go_on(server: Server, tmp_path: Path) -> None:
     api = server.api
     # A correct WAV with silence passes the upload: only mastering shows that it has no signal
@@ -299,7 +318,7 @@ def test_the_mix_is_read_again_only_for_a_reference_that_may_be_the_same(
     sent: list[tuple[str, Any]] = []
     try:
         with (
-            patch.object(sf, "read", wraps=sf.read) as real_reads,
+            patch.object(sf.SoundFile, "read", autospec=True, side_effect=sf.SoundFile.read) as real_reads,
             patch.object(checker, "resample", wraps=checker.resample) as real_resamples,
         ):
             master(task, cast("PipeEnd", SimpleNamespace(send=sent.append, close=lambda: None)))
