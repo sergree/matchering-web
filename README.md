@@ -99,6 +99,8 @@ Neither edition uses analytics. External links open other sites.
 
 ## Developers
 
+Read the [contributing guide](https://github.com/sergree/matchering-web/blob/master/CONTRIBUTING.md) and [changelog](https://github.com/sergree/matchering-web/blob/master/CHANGELOG.md).
+
 [Build Browser from source](https://github.com/sergree/matchering-web/blob/master/LICENSES.md#serve-browser) or [master a track with the Local API](https://github.com/sergree/matchering-web/blob/master/API.md). With Local running, download the OpenAPI schema for Postman.
 
 ```sh
