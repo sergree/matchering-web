@@ -89,12 +89,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError as error:
         sock.close()
         return _fail(f"The data directory cannot be used: {error}")
+    previous_tempdir = tempfile.tempdir
     try:
+        # The multipart parser may spill an upload to disk before the app sees it
+        if os.environ.get("MGW_DATA_DIR"):
+            tempfile.tempdir = os.path.abspath(folder)
         # This computer alone, whatever a Matchering Box is set to allow
         app = create_app(replace(settings, data_dir=folder), installation="python")
         address = f"http://{HOST}:{port}/"
         return _serve(app, sock, lambda: _announce(address, None if args.no_browser else webbrowser.open_new_tab))
     finally:
+        tempfile.tempdir = previous_tempdir
         sock.close()
         shutil.rmtree(folder, ignore_errors=True)
 

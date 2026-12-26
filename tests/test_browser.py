@@ -36,10 +36,20 @@ def browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_browser_rejects_bad_audio_before_allocating_samples(browser) -> None:
-    for data in (b"not a wav", wav_bytes(1, 2)[:-1], wav_bytes(1, 2, channels=3), wav_bytes(1, 2, rate=96000)):
+    for data in (b"not a wav", wav_bytes(1, 2)[:-1]):
         browser.MIX.write_bytes(data)
         with pytest.raises(browser.InvalidFile):
             browser.check_audio(browser.MIX)
+
+
+@pytest.mark.parametrize(
+    ("channels", "rate", "local"),
+    [(3, 44100, False), (3, 96000, False), (2, 96000, True)],
+)
+def test_browser_only_suggests_local_for_supported_channels(browser, channels: int, rate: int, local: bool) -> None:
+    browser.MIX.write_bytes(wav_bytes(1, 2, channels=channels, rate=rate))
+    reply = json.loads(browser.call(lambda: browser.check_audio(browser.MIX)))
+    assert reply["local"] is local
 
 
 @pytest.mark.parametrize("size", [None, 0xFFFFFFFF])
@@ -54,16 +64,21 @@ def test_browser_checks_wav_data_size_even_when_riff_looks_complete(browser, siz
 
 
 def test_browser_checks_the_exact_frame_boundary(browser) -> None:
-    # A sparse file is enough to check the length, without generating ten minutes of audio
-    with sf.SoundFile(str(browser.MIX), "w", 44100, 1, format="WAV", subtype="PCM_16") as out:
-        out.seek(600 * 44100 - 1)
-        out.write(np.zeros(1))
-    browser.check_audio(browser.MIX)
-    with sf.SoundFile(str(browser.MIX), "r+") as out:
-        out.seek(0, 2)
-        out.write(np.zeros(1))
-    with pytest.raises(browser.BrowserLimit, match="10 minutes"):
-        browser.check_audio(browser.MIX)
+    def check(frames: int) -> dict:
+        # Seek to the last frame instead of generating minutes of audio.
+        with sf.SoundFile(str(browser.MIX), "w", 44100, 1, format="WAV", subtype="PCM_16") as out:
+            out.seek(frames - 1)
+            out.write(np.zeros(1))
+        return json.loads(browser.call(lambda: browser.check_audio(browser.MIX)))
+
+    assert check(600 * 44100) == {}
+    over_browser = check(600 * 44100 + 1)
+    assert "10 minutes" in over_browser["error"]
+    assert over_browser["local"] is True
+    assert check(900 * 44100)["local"] is True
+    over_local = check(900 * 44100 + 1)
+    assert "15 minutes" in over_local["error"]
+    assert over_local["local"] is False
 
 
 def test_browser_validates_profiles_and_preserves_saved_weights(browser) -> None:

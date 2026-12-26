@@ -31,7 +31,7 @@ from .test_cli import NOWINDOW, Command, paused_upload, written
 from .test_sweep import link, old_volume
 
 USING = "matchering-web: Another Matchering Web is using {data}. Stop it first, or give this one a volume of its own.\n"
-BOX = "Devices of the network may open http://192.168.1.10:8360/\n"
+BOX = "Devices on your network can open http://192.168.1.10:8360/\n"
 # What the server makes in a volume, and nothing more
 OWN = ["files", "jobs", "matchering-web.lock", "spool"]
 FINAL = ("done", "partial", "failed", "cancelled")
@@ -189,7 +189,7 @@ def test_by_default_the_server_binds_every_interface_on_port_8360(
     assert docker.main() == 0
     shown = capsys.readouterr()
     assert bound == [("0.0.0.0", 8360)] and made == ["docker"]
-    assert (shown.out, shown.err) == ("Matchering Web is at http://0.0.0.0:8360/\n", "")
+    assert (shown.out, shown.err) == ("Matchering Web is at http://127.0.0.1:8360/\n", "")
     assert sorted(path.name for path in (tmp_path / "data" / docker.CACHE).iterdir()) == OWN
 
 

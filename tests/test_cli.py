@@ -791,3 +791,27 @@ def test_the_process_of_a_step_ignores_ctrl_c_from_its_first_line(handler: Calla
             process.terminate()
             process.join(60)
     assert multiprocessing.active_children() == []
+
+
+def test_large_upload_uses_the_run_folder_and_restores_tempdir(
+    command: Command, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "custom"
+    monkeypatch.setenv("MGW_DATA_DIR", str(data))
+    original = tempfile.tempdir
+    command.start("--no-browser")
+    (folder,) = data.glob(f"{cli.PREFIX}*")
+    with command.client() as client:
+        api = Api(cast("TestClient", client))
+        real = tempfile.TemporaryFile
+        opened: list[Path] = []
+
+        def track(*args: Any, **kwargs: Any) -> Any:
+            opened.append(Path(kwargs.get("dir") or tempfile.gettempdir()))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(tempfile, "TemporaryFile", track)
+        api.upload("large.wav", wav_bytes(8, seed=1, channels=2, subtype="FLOAT"))
+        assert opened == [folder]
+    assert command.stop() == 0
+    assert tempfile.tempdir == original and not folder.exists()

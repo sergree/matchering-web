@@ -30,7 +30,7 @@ export function selectionProblem(tracks: Input[], side: Side, files: File[], rep
   const conflict = selectionError(side, files, kept.filter(t => t.side === "reference"))
   if (conflict) return conflict
   if (kept.filter(t => t.side === side).length + files.length > limits[side]) {
-    return { local: side === "mix" ? "Run locally for multiple mixes." : `Run locally for more than ${limits.reference} references.`, full: true }
+    return { local: side === "mix" ? "Run locally for multiple mixes." : `Run locally for more than ${limits.reference} references.` }
   }
   for (const file of files) {
     if (!file.size) return "This file is empty."
@@ -39,7 +39,11 @@ export function selectionProblem(tracks: Input[], side: Side, files: File[], rep
       return "Choose a WAV, FLAC or MP3."
     }
     if (file.size > (profile ? 5 : 256) * 1024 ** 2) {
-      return profile ? "Choose a profile up to 5 MiB." : { local: "For tracks over 256 MiB, use" }
+      if (profile) return "Choose a profile up to 5 MiB."
+      return {
+        local: "This file exceeds 256 MiB. For mono or stereo tracks up to 15 minutes, raise",
+        setting: "MGW_MAX_UPLOAD_MB",
+      }
     }
   }
 }

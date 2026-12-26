@@ -80,7 +80,11 @@ test("check byte limits before copying, including profile files", () => {
   for (const [name, mib] of [["a.Wav", 256], ["p.mgprofile", 5]]) {
     const size = mib * 1024 ** 2
     assert.equal(selectionProblem([], "reference", [{ name, size }]), undefined)
-    assert.ok(selectionProblem([], "reference", [{ name, size: size + 1 }]))
+    const problem = selectionProblem([], "reference", [{ name, size: size + 1 }])
+    if (mib === 256) {
+      assert.match(problem.local, /15 minutes/)
+      assert.equal(problem.setting, "MGW_MAX_UPLOAD_MB")
+    } else assert.match(problem, /5 MiB/)
   }
   assert.ok(selectionProblem([], "mix", [{ name: "empty.wav", size: 0 }]))
   assert.ok(selectionProblem([], "mix", [{ name: "bad.ogg", size: 12 }]))

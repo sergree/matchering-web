@@ -45,14 +45,18 @@ export function useEngine(receive: (reply: Reply) => void) {
       stop()
       setFailure(message)
     }
+    function waitForProgress() {
+      clearTimeout(timeout)
+      timeout = window.setTimeout(() => fail("The engine took too long to start. Try again or run locally."), 120000)
+    }
     worker.onerror = () => fail("The audio engine stopped. Try again or run locally.")
     const unreadable = () => fail("Couldn’t read the result. Try again or run locally.")
     worker.onmessageerror = unreadable
     function onReply({ data }: MessageEvent<Reply>) {
       if (stopped) return
       switch (data.type) {
-        case "download": setPercent(data.percent); break
-        case "starting": setStatus("Starting Matchering…"); break
+        case "download": waitForProgress(); setPercent(data.percent); break
+        case "starting": waitForProgress(); setStatus("Starting Matchering…"); break
         case "ready": clearTimeout(timeout); setStatus(""); setPreparing(false); break
         case "failed": fail(data.message); break
         default: deliver(data)
@@ -69,7 +73,7 @@ export function useEngine(receive: (reply: Reply) => void) {
       }
       port1.onmessageerror = unreadable
       worker.postMessage(port2, [port2])
-      timeout = window.setTimeout(() => fail("The engine took too long to start. Try again or run locally."), 120000)
+      waitForProgress()
     }
     reconnect.current = connect
     connect()

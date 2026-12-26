@@ -16,6 +16,7 @@ from matchering.report import measure
 from matchering_web.wav import ends_early
 
 CONFIG = mg.Config(temp_folder="/tmp", max_length=600)
+LOCAL_MAX_LENGTH = int(mg.Config().max_length)
 ROOT = Path("audio")
 MIX = ROOT / "mix"
 REF = ROOT / "ref"
@@ -49,13 +50,16 @@ def check_audio(path: Path) -> None:
         with sf.SoundFile(str(path)) as audio:
             if not audio.seekable() or audio.format not in {"WAV", "WAVEX", "FLAC", "MP3"} or audio.frames < 1:
                 raise InvalidFile("Choose a WAV, FLAC or MP3 with audio.")
-            if audio.channels not in (1, 2) or audio.samplerate not in (44100, 48000):
-                raise BrowserLimit("Choose mono or stereo audio at 44.1 or 48 kHz.")
-            limit = CONFIG.max_length * audio.samplerate
-            if audio.frames > limit:
-                raise BrowserLimit("Browser supports up to 10 minutes per track.")
+            if audio.channels not in (1, 2):
+                raise InvalidFile("Export this track in mono or stereo.")
+            if audio.frames > LOCAL_MAX_LENGTH * audio.samplerate:
+                raise InvalidFile(f"Choose a track no longer than {LOCAL_MAX_LENGTH // 60} minutes.")
             if audio.frames * CONFIG.internal_sample_rate // audio.samplerate <= CONFIG.fft_size:
                 raise InvalidFile("This track is too short. Choose a longer recording.")
+            if audio.frames > CONFIG.max_length * audio.samplerate:
+                raise BrowserLimit("Browser supports up to 10 minutes per track.")
+            if audio.samplerate not in (44100, 48000):
+                raise BrowserLimit("For Browser, choose audio at 44.1 or 48 kHz.")
     except (RuntimeError, ValueError, OSError) as exc:
         raise InvalidFile("Could not read the audio. Try a WAV, FLAC or MP3.") from exc
 

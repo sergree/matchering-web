@@ -29,7 +29,7 @@ Making an album? In Local, drop all your mixes on the left and all your referenc
 | Per track | 10 min, 256 MiB | 15 min, 256 MiB |
 | Results | Save before closing or refreshing | Download within an hour |
 
-Both take WAV, FLAC and MP3. For Browser, use mono or stereo at 44.1 or 48 kHz. A pair of five-minute stereo tracks used about 2.3 GB of memory in Chrome on Windows. See **Help** for more examples.
+Both take WAV, FLAC and MP3. For Browser, use mono or stereo at 44.1 or 48 kHz. A pair of five-minute stereo tracks used about 2.5 GB of memory in Chrome on Windows. See **Help** for more examples.
 
 Like the sound? Save a reference profile in **Details**. Next time, drop the `.mgprofile` file on the right in either edition.
 

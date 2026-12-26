@@ -174,7 +174,15 @@ function Browser() {
     const problem = selectionProblem(tracks, side, files, replace)
     if (problem) {
       if (typeof problem === "string") setNotice(problem)
-      else setNotice(<span className={s.notice}>{problem.local} {!problem.full && <Local>uvx or Docker</Local>}</span>)
+      else setNotice(
+        <span className={s.notice}>
+          {problem.local} {problem.setting && <>
+            <a href="https://github.com/sergree/matchering-web/blob/master/API.md#limits-and-temporary-files"
+              target="_blank" rel="noreferrer">{problem.setting} <span aria-hidden="true">↗</span></a>{" "}
+            before you <Local>run locally</Local>.
+          </>}
+        </span>
+      )
       return
     }
     const inputs = files.map(file => ({ id: newKey(), name: file.name, side, file }))

@@ -60,6 +60,8 @@ Set these environment variables before starting Local. Size settings ending in `
 | `MGW_DISK_RESERVE_MB` | 64 | Disk space to leave free |
 | `MGW_TTL_MIN` | 60 | Upload reuse and result downloads |
 
+With uvx, each run creates a `matchering-web-*` folder in your system's temporary directory. Set `MGW_DATA_DIR` to choose another location, for example a drive with more free space. Ctrl+C removes the run folder. A crash or forced shutdown can leave audio files there.
+
 By default a profile can hold up to 39 references and occupy up to 5 MiB. Starting a job renews its uploads for another hour. An active job keeps its inputs even if the reuse period ends. The download period starts when the job finishes. Check `expires_at` (UTC) and save your results before stopping the server.
 
 ## Errors
