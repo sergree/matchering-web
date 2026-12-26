@@ -1,0 +1,25 @@
+# Copyright (C) 2016-2027 Sergree
+# GPLv3, see LICENSE for more details.
+
+# Matchering Web for Unraid, Portainer, or any other Docker with Compose.
+# The same image, port, and volume as the docker run command of the README.
+
+services:
+  matchering-web:
+    image: sergree/matchering-web
+    container_name: mgw-app
+    restart: always
+    ports:
+      - "127.0.0.1:8360:8360"
+    volumes:
+      - mgw-data:/app/data
+
+    # Matchering Box on a trusted network: the LAN address of this computer in both places
+    # ports:
+    #   - "192.168.1.10:8360:8360"
+    # environment:
+    #   MGW_ALLOWED_HOST: "192.168.1.10:8360"
+
+volumes:
+  mgw-data:
+    name: mgw-data
