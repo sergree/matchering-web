@@ -11,17 +11,8 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from .helpers import (
-    ALBUM_WORKER,
-    DETAILS_WORKER,
-    HANDLER_WORKER,
-    IDLE_WORKER,
-    LIAR_WORKER,
-    Server,
-    library_message,
-    profile_bytes,
-    serve,
-)
+from .helpers import Server, library_message, profile_bytes, serve
+from .workers import ALBUM_WORKER, DETAILS_WORKER, HANDLER_WORKER, IDLE_WORKER, LIAR_WORKER
 
 Worker = Callable[..., None]
 

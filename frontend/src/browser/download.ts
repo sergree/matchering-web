@@ -1,7 +1,7 @@
 // Copyright (C) 2016-2027 Sergree
 // GPLv3, see LICENSE for more details.
 
-// The Pyodide release and the five wheels reachable from its lock. Keep these in sync with Core CI.
+// Keep the Pyodide release and its locked wheels in sync with Core CI
 export const base = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/"
 type Pin = [size: number, integrity: string]
 export const pins: Record<string, Pin> = {

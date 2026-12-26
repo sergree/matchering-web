@@ -21,6 +21,7 @@ import matchering as mg
 import soundfile as sf
 
 from .settings import INTERNAL_RATE, LIBRARY, MB, PREVIEW_FRAMES, Settings
+from .wav import OPEN_SIZES, ends_early
 
 logger = logging.getLogger(__name__)
 
@@ -30,13 +31,10 @@ CHUNK = 1024 * 1024
 DECODED_FRAME_BYTES = 8
 # Headers and chunks around the audio of a WAV
 WAV_HEADER = 4096
-# The room that the server asks for one analyzed reference in a profile; the library writes about a tenth of it
+# Reserve space per reference in the profile, including JSON overhead
 PROFILE_BYTES = 1024 * 1024
 # What one saved EQ graph takes as JSON
 REPORT_BYTES = 256 * 1024
-# Sizes that a writer leaves open, and the most chunks a WAV header may make the server walk
-OPEN_SIZES = frozenset({0, 0xFFFFFFFF})
-MAX_CHUNKS = 4096
 FULL_DISK = frozenset({errno.ENOSPC, errno.EDQUOT})
 PROFILE_SUFFIX = ".mgprofile"
 PROFILE_FORMAT = "MGPROFILE"
@@ -612,7 +610,7 @@ class Storage:
             raise Rejected("not_audio", "The file is not audio or its format is not supported")
         if info.frames == 0:
             raise Rejected("empty", "The file has no audio")
-        if _ends_early(path):
+        if ends_early(path):
             raise Rejected("truncated", "This WAV ends early. Export the full track and try again.")
         if info.channels > 2:
             raise Rejected("too_many_channels", "The file has more than two channels")
@@ -728,42 +726,6 @@ def _free_bytes(path: str) -> int:
     return shutil.disk_usage(path).free
 
 
-def _ends_early(path: str) -> bool:
-    """Tell whether a RIFF/WAVE file holds fewer bytes than its own chunks promise.
-
-    Only the header is read, chunk by chunk, so extra chunks and any header length are fine.
-    Other containers are left to the library.
-    """
-    with open(path, "rb") as handle:
-        head = handle.read(12)
-        if len(head) < 12 or head[:4] not in (b"RIFF", b"RF64") or head[8:12] != b"WAVE":
-            return False
-        size = os.fstat(handle.fileno()).st_size
-        riff = int.from_bytes(head[4:8], "little")
-        if head[:4] == b"RIFF" and riff not in OPEN_SIZES and size < riff + 8:
-            return True
-        data_size = None
-        for _ in range(MAX_CHUNKS):
-            header = handle.read(8)
-            if len(header) < 8:
-                return False
-            name, length = header[:4], int.from_bytes(header[4:8], "little")
-            start = handle.tell()
-            if name == b"ds64" and length >= 16:
-                # RF64 keeps the real sizes of the whole file and of its data in this chunk
-                body = handle.read(16)
-                if len(body) == 16:
-                    data_size = int.from_bytes(body[8:16], "little")
-            elif name == b"data":
-                length = data_size if data_size is not None else length
-                if length in OPEN_SIZES:
-                    return False
-                if size - start < length:
-                    return True
-            handle.seek(start + length + (length & 1))
-    return False
-
-
 def _display_name(name: str | None) -> str:
     # The name is shown to the user only, the file itself is stored under a server ID
     name = (name or "").replace("\\", "/").rsplit("/", 1)[-1]
@@ -774,7 +736,7 @@ def _stem(name: str) -> str:
     # The stem ends up in download headers and in the names inside the ZIP
     stem = "".join(char for char in os.path.splitext(name)[0] if char.isprintable() and char not in BAD_NAME_CHARS)
     stem = stem[:80]
-    # Whole characters go until the name fits its bytes: a desktop counts bytes, not characters
+    # Keep whole characters when enforcing the byte limit
     while len(stem.encode("utf-8")) > STEM_BYTES:
         stem = stem[:-1]
     return stem.strip(" .") or "track"

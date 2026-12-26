@@ -68,7 +68,7 @@ def test_only_the_uploads_of_finished_mixes_stay_for_details(
     # The failed mix and the reference are gone. The job and the uploads of its two finished mixes stay.
     assert on_disk(server, mixes) == [True, False, True] and on_disk(server, refs) == [False]
     assert pins_of(server, mixes) == [1, None, 1]
-    # Kept for Details does not mean available for a new job.
+    # Kept for Details does not mean available for a new job
     assert server.storage.available(session_of(server), [mix["file_id"] for mix in mixes]) == []
     for item in (status["items"][0], status["items"][2]):
         assert client.get(item["wav24"]).status_code == 200

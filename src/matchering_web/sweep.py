@@ -17,7 +17,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 LOCK = "matchering-web.lock"
-# storage.new_id() generates 32 random bytes, or 43 characters in unpadded URL-safe base64.
+# storage.new_id() generates 32 random bytes, or 43 characters in unpadded URL-safe base64
 UPLOAD = re.compile(r"[A-Za-z0-9_-]{43}(?:\.part)?")
 JOB = re.compile(r"[A-Za-z0-9_-]{43}")
 SPOOL = "spool"

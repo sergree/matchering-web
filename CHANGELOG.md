@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Save a reference profile in either edition and reuse it in both.
 - Adjust EQ strength, turn off dither or export an extra 32-bit float WAV without limiting or normalization.
 - Open Details to compare loudness, inspect the applied EQ and see how much the limiter reduced the peaks.
+- If the connection drops after you press **Master** in Local, refresh the tab and retry the same request.
 - Check for updates in Local from the version display.
 - Control Local from scripts with the [HTTP API](API.md).
 

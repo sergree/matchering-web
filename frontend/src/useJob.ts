@@ -2,7 +2,7 @@
 // GPLv3, see LICENSE for more details.
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ApiError, cancelJob, getJob } from "./api"
+import { ApiError, SessionExpired, cancelJob, getJob } from "./api"
 import type { Job } from "./api"
 import { finished } from "./status"
 import { changeScreen } from "./transition"
@@ -37,7 +37,7 @@ export function useJob(id: string) {
         setOffline(false)
         const measuring = next.items.some(item => item.details?.state === "queued" || item.details?.state === "running")
         if (!finished(next) || measuring) {
-          // A single pair can offer its profile before either loudness measurement is ready.
+          // Poll faster until the server publishes the profile, then wait for loudness as usual
           const waitingForProfile = !next.profile && next.items.length === 1 && next.items[0].details?.state === "running"
           timer = window.setTimeout(poll, waitingForProfile ? 200 : 650)
         } else if (next.expires_at) {
@@ -46,7 +46,7 @@ export function useJob(id: string) {
         }
       } catch (error) {
         if (controller.signal.aborted) return
-        if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+        if (error instanceof SessionExpired || (error instanceof ApiError && error.status === 404)) {
           changeScreen(() => setExpired(true))
         } else {
           setOffline(true)

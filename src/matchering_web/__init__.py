@@ -6,4 +6,5 @@
 import importlib.metadata
 
 __version__ = importlib.metadata.version("matchering-web")
+DEFAULT_PORT = 8360
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"

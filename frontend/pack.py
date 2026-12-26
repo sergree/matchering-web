@@ -22,6 +22,10 @@ def main() -> None:
         "The core ZIP contains the Python sources and each package's license.",
     ]
     with ZipFile(path, "w") as archive:
+        # Only the shared header check belongs in the worker
+        module = "matchering_web/wav.py"
+        source = (BUILD.parents[1] / "src" / module).read_text(encoding="utf-8")
+        archive.writestr(ZipInfo(module), source, compress_type=ZIP_DEFLATED)
         for name in PACKAGES:
             package = distribution(name)
             folder = name.replace("-", "_")

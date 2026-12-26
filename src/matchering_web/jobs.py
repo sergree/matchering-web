@@ -189,7 +189,7 @@ class Details:
     reported: str | None = None
     code: int | None = None
     text: str | None = None
-    # A missing profile must not interrupt measurement of the two audio files.
+    # A missing profile must not interrupt measurement of the two audio files
     profile_error: str | None = None
     # What the measuring process sent, before the server made sense of it
     outcome: dict[str, object] | None = None
@@ -214,7 +214,7 @@ class Job:
     stage: JobStage = JobStage.MASTERING
     reference: Track | None = None
     error: Failure | None = None
-    # Why there is no ZIP. It is told to the client, but it never decides the state of the job.
+    # ZIP errors leave the individual masters available
     archive_error: Failure | None = None
     archive: Output | None = None
     pending_profile: Output | None = None
@@ -276,13 +276,8 @@ class JobManager:
                 if job.state in FINISHED:
                     continue
                 job.cancel_requested = True
-                if job.state is State.QUEUED:
-                    # Decided under the lock, so the queue never starts this job
-                    job.state = State.CANCELLED
-                    for item in job.items:
-                        item.state = State.CANCELLED
-                    if self._storage.retire(job.folder, keep=False):
-                        wipes.append(job.folder)
+                if job.state is State.QUEUED and self._cancel_queued(job):
+                    wipes.append(job.folder)
             self._queue.put(None)
             process = self._process
         _terminate(process)
@@ -346,8 +341,7 @@ class JobManager:
                 imported=files.profile,
                 settings=mastering,
                 items=[Item(target, track) for target, track in zip(files.targets, folder.tracks, strict=True)],
-                # References of audio are analyzed into one profile before the first mix, unless it is a single pair.
-                # A profile that the client uploaded needs no analysis at all.
+                # A single pair goes straight to mastering. Albums share one profile, uploaded or built here.
                 shared=bool(files.references) and not files.pair,
             )
             self._jobs[job.job_id] = job
@@ -387,17 +381,20 @@ class JobManager:
                 return
             job.cancel_requested = True
             if job.state is State.QUEUED:
-                # Decided under the lock, so the queue never starts this job
-                job.state = State.CANCELLED
-                for item in job.items:
-                    item.state = State.CANCELLED
-                wipe = self._storage.retire(job.folder, keep=False)
+                wipe = self._cancel_queued(job)
             else:
                 job.state = State.CANCELLING
                 process = job.process
         _terminate(process)
         if wipe:
             self._storage.wipe(job.folder)
+
+    def _cancel_queued(self, job: Job) -> bool:
+        """Cancel under the queue lock and return whether the caller should wipe the folder."""
+        job.state = State.CANCELLED
+        for item in job.items:
+            item.state = State.CANCELLED
+        return self._storage.retire(job.folder, keep=False)
 
     def lookup(self, session: Session, job_id: str) -> Job | None:
         """Find a job of the session that is still within its retrieval period."""
@@ -528,13 +525,7 @@ class JobManager:
         if self._stopped(job) or self._out_of_room(job, PROFILE_BYTES * count):
             return
         task = Analysis(tuple(file.path for file in job.references), job.folder.profile)
-        receiver, process = self._start(self.analyzer, task, job)
-        try:
-            self._listen(receiver, process, lambda: self._feed(job, receiver))
-        finally:
-            receiver.close()
-        process.join()
-        exitcode = process.exitcode
+        exitcode = self._execute(self.analyzer, task, job)
         prepared = profile_output(task.profile, job.references) if exitcode == 0 and job.reported == "done" else None
         with self._lock:
             job.process = self._process = None
@@ -587,13 +578,8 @@ class JobManager:
             eq_strength=job.settings.eq_strength,
             dither=job.settings.dither,
         )
-        receiver, process = self._start(self.worker, task, job)
-        try:
-            self._listen(receiver, process, lambda: self._feed(item, receiver))
-        finally:
-            receiver.close()
-        process.join()
-        self._settle(job, item, number, process.exitcode)
+        exitcode = self._execute(self.worker, task, job, item)
+        self._settle(job, item, number, exitcode)
 
     def _settle(self, job: Job, item: Item, number: int, exitcode: int | None) -> None:
         """Turn the last message of a worker and its exit code into the state of its mix."""
@@ -719,18 +705,13 @@ class JobManager:
                 request.profile_error = NO_PROFILE_ROOM if no_room else NO_PROFILE
                 task = replace(task, reference=None, profile=None)
         try:
-            receiver, process = self._start(self.measurer, task, job)
-            try:
-                self._listen(receiver, process, lambda: self._feed(request, receiver))
-            finally:
-                receiver.close()
-            process.join()
+            exitcode = self._execute(self.measurer, task, job, request)
         except Exception:
             logger.exception("%s: the measurements could not run", what)
             self._stop_process(job)
             self._settle_details(request, None)
             return
-        self._settle_details(request, process.exitcode)
+        self._settle_details(request, exitcode)
 
     def _no_room(self, needed: int) -> bool | None:
         """Check room for an optional output. Return None if the disk query failed."""
@@ -832,6 +813,22 @@ class JobManager:
         job.state = state
         return wipe
 
+    def _execute(
+        self,
+        run: Callable[..., None],
+        task: Task | Analysis | Measurement,
+        job: Job,
+        owner: Item | Details | None = None,
+    ) -> int | None:
+        """Drain the pipe before joining so the worker can finish sending its last message."""
+        receiver, process = self._start(run, task, job)
+        try:
+            self._listen(receiver, process, owner or job)
+        finally:
+            receiver.close()
+        process.join()
+        return process.exitcode
+
     def _start(
         self, run: Callable[..., None], task: Task | Analysis | Measurement, job: Job
     ) -> tuple["PipeEnd", BaseProcess]:
@@ -855,15 +852,14 @@ class JobManager:
             raise
         sender.close()
         with self._lock:
-            # A cancel stops the mastering of a job. The Details of a mix that is finished are not mastering,
-            # so they go on after a cancel; only the server closing stops them.
+            # Finished mixes keep their Details after cancellation. Only shutdown stops a measurement.
             stopping = self._closing or (job.cancel_requested and not isinstance(task, Measurement))
         if stopping:
             _terminate(process)
             process.join(STOP_TIMEOUT)
         return receiver, process
 
-    def _listen(self, receiver: "PipeEnd", process: BaseProcess, feed: Callable[[], bool]) -> None:
+    def _listen(self, receiver: "PipeEnd", process: BaseProcess, owner: Job | Item | Details) -> None:
         """Read the worker's messages until it exits, and wait for that exit."""
         sentinel = process.sentinel
         open_end = True
@@ -876,7 +872,7 @@ class JobManager:
                 break
             for item in ready:
                 if item is receiver:
-                    if not feed():
+                    if not self._feed(owner, receiver):
                         open_end = False
                 else:
                     exited = True
@@ -885,7 +881,7 @@ class JobManager:
             process.join(EXIT_TIMEOUT)
             _terminate(process)
             process.join()
-        while _pending(receiver) and feed():
+        while _pending(receiver) and self._feed(owner, receiver):
             pass
 
     def _feed(self, owner: Job | Item | Details, receiver: "PipeEnd") -> bool:

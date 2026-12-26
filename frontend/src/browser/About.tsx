@@ -5,6 +5,7 @@ import type { ReactNode } from "react"
 import { Dialog } from "../Dialog"
 import { Icon } from "../Icon"
 import { Help } from "../Help"
+import { limits, selectionHint } from "./rules"
 import s from "./Browser.module.css"
 
 export function Local({ children = "Run locally", label }: { children?: ReactNode; label?: string }) {
@@ -38,9 +39,9 @@ export function Mode() {
     <div className={s.mode}>
       <Dialog label="Browser · WebAssembly" title="Mastering in your browser" className={s.badge}
         trigger={<><span><span className={s.wide}>Browser · </span>WebAssembly</span><Icon name="info" /></>}>
-        <p><strong>Your audio stays on this device.</strong> Your browser downloads the engine from this site and jsDelivr.
-          Once it loads, you can master offline. Save your results before closing or refreshing this tab.</p>
-        <p>Choose one mix and up to three references. Each track can be up to <strong>10 minutes</strong> and <strong>256 MiB</strong>.
+        <p><strong>Your audio stays on your device.</strong> Your browser downloads the engine from this site and jsDelivr.
+          Once it loads, you can master offline. Airplane mode works too. Save your results before closing or refreshing this tab.</p>
+        <p>{selectionHint} Each track can be up to <strong>10 minutes</strong> and <strong>256 MiB</strong>.
           For larger sets, use a saved profile with up to 39 references (5 MiB).</p>
         <Memory />
         <p>For albums, more references or longer tracks, <Local>run Matchering Web locally for free with uvx or Docker</Local>.</p>
@@ -51,7 +52,7 @@ export function Mode() {
 
 export function BrowserHelp() {
   return (
-    <Help single guide={<Local>Run locally</Local>}>
+    <Help limits={limits} guide={<Local>Run locally</Local>}>
       <p>Use mono or stereo WAV, FLAC or MP3 at 44.1 or 48 kHz. Each track can be up to 10 minutes and 256 MiB.</p>
       <p>Save your masters before you close or refresh this tab.</p>
       <details className={s.more}>

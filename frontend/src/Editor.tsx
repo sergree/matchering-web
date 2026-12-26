@@ -2,7 +2,7 @@
 // GPLv3, see LICENSE for more details.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
-import { ApiError, checkFiles, defaults, newKey, startJob, upload } from "./api"
+import { ApiError, SessionExpired, checkFiles, defaults, newKey, startJob, upload } from "./api"
 import type { Selection, Settings, Side, Ticket } from "./api"
 import { Setup } from "./Cassette"
 import type { Track } from "./Cassette"
@@ -14,6 +14,7 @@ import s from "./App.module.css"
 
 type Props = {
   keep: Keep
+  initialRetry?: Selection
   initialSettings: Settings
   tracks: Track[]
   change: React.Dispatch<React.SetStateAction<Track[]>>
@@ -26,14 +27,14 @@ function trackFor(side: Side, file: File): Track {
   return { side, key: newKey(), file, name: file.name }
 }
 
-export function Editor({ keep: initialKeep, tracks, change, initialSettings, maxFiles, submit, back }: Props) {
+export function Editor({ keep: initialKeep, tracks, change, initialRetry, initialSettings, maxFiles, submit, back }: Props) {
   const [keep, setKeep] = useState(initialKeep)
   const [settings, configure] = useState(initialSettings)
   const [notice, setNotice] = useState("")
   const [pending, setPending] = useState(false)
-  const [retry, setRetry] = useState<Selection>()
+  const [retry, setRetry] = useState(initialRetry)
   const [check, setCheck] = useState<"pending" | "retry" | undefined>(() =>
-    tracks.some(t => !t.file) ? "pending" : undefined)
+    !initialRetry && tracks.some(t => !t.file) ? "pending" : undefined)
   const lock = useRef(false)
   const over = maxFiles !== undefined && tracks.length > maxFiles
   const active = tracks.find(t => !t.id && !t.error && t.file)
@@ -44,19 +45,21 @@ export function Editor({ keep: initialKeep, tracks, change, initialSettings, max
   const hasExpiredUploads = tracks.some(canReupload)
   const both = mixes > 0 && refs > 0
   const album = mixes > 1 || refs > 1
-  const ready = both && !active && !invalid && !over && !check
+  const ready = !!retry || both && !active && !invalid && !over && !check
 
   const reset = useCallback(() => {
+    setRetry(undefined)
+    setNotice("")
     setKeep("none")
     configure(defaults)
     setCheck(undefined)
     change([])
   }, [change])
 
-  // F5 must resume the selection already visible in the cassette.
+  // A job can outlive its input files. Recover its key before checking any uploads.
   useLayoutEffect(() => {
-    remember(draft(keep, tracks, settings))
-  }, [keep, tracks, settings])
+    if (!pending) remember(retry ?? draft(keep, tracks, settings))
+  }, [pending, retry, keep, tracks, settings])
 
   useEffect(() => {
     if (check !== "pending") return
@@ -68,7 +71,7 @@ export function Editor({ keep: initialKeep, tracks, change, initialSettings, max
         available = await checkFiles(tracks.map(t => t.id!), signal)
       } catch (error) {
         if (controller.signal.aborted) return
-        if (!(error instanceof ApiError && error.status === 403)) {
+        if (!(error instanceof SessionExpired)) {
           setCheck("retry")
           return
         }
@@ -87,7 +90,7 @@ export function Editor({ keep: initialKeep, tracks, change, initialSettings, max
     return () => controller.abort()
   }, [check, tracks, change, reset])
 
-  // Keep one upload in flight. A replacement gets a new key even if its name is unchanged
+  // Keep one upload in flight. A replacement gets a new key even if its name is unchanged.
   useEffect(() => {
     if (!active?.file) return
     const controller = new AbortController()
@@ -133,6 +136,7 @@ export function Editor({ keep: initialKeep, tracks, change, initialSettings, max
     if (!ready || lock.current) return
     lock.current = true
     const request = retry ?? { tracks: inputs(tracks), key: newKey(), settings }
+    remember(request)
     setPending(true)
     setNotice("")
     try {
@@ -141,11 +145,10 @@ export function Editor({ keep: initialKeep, tracks, change, initialSettings, max
     } catch (error) {
       if (error instanceof ApiError && (error.status < 500 || error.status === 507)) {
         setRetry(undefined)
-        if (error.status === 403 || error.status === 404) setCheck("pending")
+        if (error instanceof SessionExpired || error.status === 404) setCheck("pending")
         else setNotice(error.message)
       } else {
         setRetry(request)
-        setNotice("No reply from the server. Retry to check the same request.")
       }
       lock.current = false
       setPending(false)
@@ -155,15 +158,18 @@ export function Editor({ keep: initialKeep, tracks, change, initialSettings, max
   return (
     <Setup tracks={tracks} actions={{ choose, remove, settings, configure }} locked={pending || !!retry || !!check}
       notice={notice}
-      afterActions={back && (
-        <button className={`${s.link} ${s.previous}`} onClick={back} disabled={pending || !!retry}>Back to previous results</button>
+      afterActions={retry ? (
+        <button className={s.link} onClick={reset} disabled={pending}>Start fresh</button>
+      ) : back && (
+        <button className={`${s.link} ${s.previous}`} onClick={back} disabled={pending}>Back to previous results</button>
       )}
       subtitle={
         !tracks.length ? "Master a track or a whole album."
           : check === "pending" ? "Checking saved files…"
           : check === "retry" ? "Could not check the saved files."
-          : over ? "Choose up to " + maxFiles + " tracks in total."
           : pending ? "Starting your job…"
+          : retry ? "No reply yet. Retry to check the same request."
+          : over ? "Choose up to " + maxFiles + " tracks in total."
           : hasExpiredUploads ? "Resend the expired files still in this tab."
           : invalid ? "Replace or remove the marked files to continue."
           : !both ? (mixes ? "Add a reference on the right." : "Add your mix on the left.")

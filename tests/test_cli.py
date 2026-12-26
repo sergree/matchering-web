@@ -197,7 +197,7 @@ def paused_upload(port: int) -> HTTPConnection:
         cookie = answer.getheader("Set-Cookie")
         assert answer.status == 200 and cookie is not None
         cookie = cookie.partition(";")[0]
-        assert cookie.startswith(f"{COOKIE}=")
+        assert cookie.partition("=")[0] == (COOKIE if port == cli.DEFAULT_PORT else f"{COOKIE}_{port}")
         answer.read()
         client.putrequest("POST", f"{API}/files")
         for name, value in (
@@ -582,15 +582,15 @@ def test_ctrl_c_stops_with_a_paused_download(command: Command, caplog: pytest.Lo
         ref = api.upload("reference.wav", wav_bytes(4, seed=2))
         job = api.start(mix["file_id"], ref["file_id"])
         [item] = api.settled(job["job_id"])["items"]
-        token = client.cookies.get(COOKIE)
-    # Read the header and leave the rest of the WAV waiting for a slow client.
+        ((name, token),) = client.cookies.items()
+    # Read the header and leave the rest of the WAV waiting for a slow client
     reader = HTTPConnection("127.0.0.1", command.port, timeout=30)
     try:
         reader.sock = socket.socket()
         reader.sock.settimeout(30)
         reader.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         reader.sock.connect(("127.0.0.1", command.port))
-        reader.request("GET", item["wav24"], headers={"Cookie": f"{COOKIE}={token}"})
+        reader.request("GET", item["wav24"], headers={"Cookie": f"{name}={token}"})
         with reader.getresponse() as response:
             assert response.status == 200 and response.read(4) == b"RIFF"
             assert command.stop(within=8) == 0
@@ -697,8 +697,7 @@ def test_the_next_run_takes_the_same_port_and_leaves_what_it_did_not_make(
     with command.client() as client:
         api = Api(cast("TestClient", client))
         mix = api.upload("mix.wav", wav_bytes(4, seed=1, channels=2))
-        token = client.cookies.get(COOKIE)
-        assert token is not None
+        ((name, token),) = client.cookies.items()
     # Everything of a run lies in one folder of its own inside the data folder
     own = [path.name for path in data.iterdir() if path.name.startswith(cli.PREFIX)]
     made = set(kept(data)) - set(before)
@@ -710,7 +709,7 @@ def test_the_next_run_takes_the_same_port_and_leaves_what_it_did_not_make(
     with command.client() as client:
         assert client.get("/").status_code == 200
         # The cookie of the last run opens a new session, not the old one
-        client.cookies.set(COOKIE, token)
+        client.cookies.set(name, token)
         answer = client.post(f"{API}/session", headers=MARKER)
         assert answer.status_code == 200 and answer.json()["created"] is True
         api = Api(cast("TestClient", client))

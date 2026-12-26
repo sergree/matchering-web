@@ -4,7 +4,7 @@ Start [Matchering Web](README.md#run-locally) with uvx or Docker. The WebAssembl
 
 ## Master one mix
 
-Run these commands in the same Bash session with curl and Python 3. Use a fresh directory containing `mix.wav` and `reference.wav`. Keep the session cookie private. Stop if a command fails.
+Run these commands in the same Bash session with curl and Python 3. Use a fresh directory containing `mix.wav` and `reference.wav`. Keep the session cookie private. Use the cookie returned by the server. Its name includes the port unless you use the default port (8360). Stop if a command fails.
 
 ```sh
 api=http://127.0.0.1:8360/api/v1
@@ -53,7 +53,7 @@ Set these environment variables before starting Local. Size settings ending in `
 |---|---:|---|
 | `MGW_MAX_UPLOAD_MB` | 256 | Each file |
 | `MGW_MAX_LENGTH_SEC` | 900 | Each track, up to 15 minutes |
-| `MGW_MAX_FILES` | 40 | Mixes and references together, or mixes and one profile |
+| `MGW_MAX_FILES` | 40 | Mixes and references together, or mixes and one profile. Minimum 2 |
 | `MGW_MAX_TOTAL_MB` | 8192 | Uploads in a job |
 | `MGW_MAX_DECODED_MB` | 2048 | Decoded audio per track |
 | `MGW_MAX_DECODED_TOTAL_MB` | 16384 | Decoded audio in a job |

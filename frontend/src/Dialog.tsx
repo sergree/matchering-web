@@ -17,7 +17,7 @@ interface Props {
   children: ReactNode
 }
 
-// A click on the native backdrop targets the dialog, just like a click on its padding.
+// A click on the native backdrop targets the dialog, just like a click on its padding
 function outside(event: MouseEvent<HTMLDialogElement>) {
   if (event.target !== event.currentTarget) return false
   const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect()
@@ -44,7 +44,7 @@ export function Dialog({ label, title = label, className, trigger, onOpen, inert
         onClick={event => {
           // WebKit doesn't focus a button clicked with the mouse. Give the dialog a return target.
           event.currentTarget.focus({ preventScroll: true })
-          // Reset the content before showModal measures the previous result.
+          // Reset the content before showModal measures the previous result
           if (onOpen) flushSync(onOpen)
           fromBackdrop.current = false
           dialog.current!.showModal()

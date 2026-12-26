@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { defaults } from "./api"
-import type { Settings, Ticket, Versions } from "./api"
+import type { Selection, Settings, Ticket, Versions } from "./api"
 import type { Track } from "./Cassette"
 import { Dialog } from "./Dialog"
 import { Editor } from "./Editor"
@@ -80,9 +80,12 @@ function App() {
   const [versions, setVersions] = useState<Versions>()
   const [saved] = useState(restore)
   const [ticket, setTicket] = useState(saved.ticket)
-  const [tracks, setTracks] = useState<Track[]>(() => saved.draft?.tracks.map(t => ({ ...t, key: t.id })) ?? [])
-  const [editor, setEditor] = useState<{ keep: Keep; settings: Settings } | undefined>(() =>
-    ticket ? undefined : { keep: saved.draft?.keep ?? "none", settings: saved.draft?.settings ?? defaults })
+  const selection = saved.retry ?? saved.draft
+  const [tracks, setTracks] = useState<Track[]>(() => selection?.tracks.map(t => ({ ...t, key: t.id })) ?? [])
+  const [editor, setEditor] = useState<{ keep: Keep; settings: Settings; retry?: Selection } | undefined>(() =>
+    ticket ? undefined : {
+      keep: saved.draft?.keep ?? "none", settings: selection?.settings ?? defaults, retry: saved.retry,
+    })
   const main = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -116,7 +119,7 @@ function App() {
     <Frame main={main} empty={!!editor && tracks.length === 0} help={<LocalHelp />}
       versions={versions && <Updates versions={versions} />}>
       {editor ? (
-        <Editor keep={editor.keep} initialSettings={editor.settings} tracks={tracks} change={setTracks}
+        <Editor keep={editor.keep} initialRetry={editor.retry} initialSettings={editor.settings} tracks={tracks} change={setTracks}
           maxFiles={versions?.max_files} submit={showJob}
           back={ticket ? () => showJob(ticket) : undefined} />
       ) : ticket && <Results key={ticket.jobId} ticket={ticket} edit={edit} />}

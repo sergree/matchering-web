@@ -175,7 +175,7 @@ def test_messages_that_the_worker_left_in_the_pipe_are_read() -> None:
     item = Item(nothing, nothing)
     exited = cast("BaseProcess", SimpleNamespace(sentinel=gone))
     manager = JobManager(cast("Storage", None), "/api/v1/jobs")
-    manager._listen(receiver, exited, lambda: manager._feed(item, receiver))
+    manager._listen(receiver, exited, item)
     assert (item.stage, item.reported, item.code) == (Stage.LOADING, "error", 4005)
     assert item.warnings == {3005}
 

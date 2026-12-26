@@ -19,7 +19,7 @@ import soundfile as sf
 
 import matchering_web
 
-from .helpers import profile_bytes, wav_bytes
+from .helpers import chunk, parts_of, profile_bytes, wav_bytes, wave
 
 BRIDGE = Path(__file__).resolve().parents[1] / "frontend" / "src" / "browser" / "mastering.py"
 
@@ -42,8 +42,19 @@ def test_browser_rejects_bad_audio_before_allocating_samples(browser) -> None:
             browser.check_audio(browser.MIX)
 
 
+@pytest.mark.parametrize("size", [None, 0xFFFFFFFF])
+def test_browser_checks_wav_data_size_even_when_riff_looks_complete(browser, size: int | None) -> None:
+    fmt, data, _ = parts_of(wav_bytes(2, seed=5, channels=2))
+    chunks = [chunk(b"JUNK", b"abc"), fmt]
+    browser.MIX.write_bytes(wave(b"RIFF", [*chunks, data], size=size))
+    browser.check_audio(browser.MIX)
+    browser.MIX.write_bytes(wave(b"RIFF", [*chunks, data[: -44100 * 4]], size=size))
+    with pytest.raises(browser.InvalidFile, match="ends early"):
+        browser.check_audio(browser.MIX)
+
+
 def test_browser_checks_the_exact_frame_boundary(browser) -> None:
-    # A sparse file is enough to check the length, without generating ten minutes of audio.
+    # A sparse file is enough to check the length, without generating ten minutes of audio
     with sf.SoundFile(str(browser.MIX), "w", 44100, 1, format="WAV", subtype="PCM_16") as out:
         out.seek(600 * 44100 - 1)
         out.write(np.zeros(1))
@@ -116,7 +127,7 @@ def test_browser_results_and_details_match_direct_core(browser, count: int) -> N
     assert sf.info(str(browser.ROOT / "wav32.wav")).subtype == "FLOAT"
     assert browser.session.prepare_profile()["available"]
     assert len(mg.Profile.load(browser.PROFILE).analyses) == count
-    # The worker transfers the profile before it asks for loudness and peak measurements.
+    # The worker transfers the profile before it asks for loudness and peak measurements
     browser.PROFILE.unlink()
     details = browser.session.details()
     assert {"before", "after"} <= details["levels"].keys()
@@ -185,6 +196,7 @@ def test_separate_static_builds() -> None:
         assert not (directory / "share.png").exists() and not (directory / "sitemap.xml").exists()
     (archive,) = (browser / "assets").glob("core-*.zip")
     with ZipFile(archive) as core:
+        assert [p for p in core.namelist() if p.startswith("matchering_web/")] == ["matchering_web/wav.py"]
         for package in ("matchering", "matchering_lowess", "matchering_resampler"):
             (path,) = [p for p in core.namelist() if p.startswith(package + "-") and p.endswith("/licenses/LICENSE")]
             assert b"GNU GENERAL PUBLIC LICENSE" in core.read(path)

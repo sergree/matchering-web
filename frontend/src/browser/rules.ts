@@ -8,6 +8,7 @@ export type Source = Input & { file: File }
 
 export const formats = ".wav,.mp3,.flac"
 export const limits = { mix: 1, reference: 3 }
+export const selectionHint = `Choose one mix and up to ${limits.reference} references.`
 
 export function validSettings(settings: Settings) {
   return settings != null && Object.keys(settings).length === 3 &&
@@ -15,11 +16,11 @@ export function validSettings(settings: Settings) {
     typeof settings.dither === "boolean" && typeof settings.float32 === "boolean"
 }
 
-// A file picker can't limit a multi-selection to three. Fill only free slots in picker order.
+// Fill the free slots in picker order when the selection exceeds the reel limit
 export function fitSelection(tracks: Input[], side: Side, files: File[], replace?: string) {
   const used = tracks.filter(t => t.id !== replace && t.side === side).length
   const room = limits[side] - used
-  // Leave incompatible profiles and additions to a full reel intact for selectionProblem.
+  // Leave incompatible profiles and additions to a full reel intact for selectionProblem
   if (room <= 0 || files.some(isProfile)) return files
   return files.slice(0, room)
 }
@@ -29,7 +30,7 @@ export function selectionProblem(tracks: Input[], side: Side, files: File[], rep
   const conflict = selectionError(side, files, kept.filter(t => t.side === "reference"))
   if (conflict) return conflict
   if (kept.filter(t => t.side === side).length + files.length > limits[side]) {
-    return { local: side === "mix" ? "Run locally for multiple mixes." : "Run locally for more than 3 references.", full: true }
+    return { local: side === "mix" ? "Run locally for multiple mixes." : `Run locally for more than ${limits.reference} references.`, full: true }
   }
   for (const file of files) {
     if (!file.size) return "This file is empty."

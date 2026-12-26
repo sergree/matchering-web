@@ -28,7 +28,7 @@ export function Player({ original, master }: { original: string; master: string 
 
   useLayoutEffect(() => {
     if (!webAudio) return
-    // Keep the bars for the transition, but release the old audio before the next paint.
+    // oxlint-disable-next-line react/set-state-in-effect -- Release the old clip before paint and keep the bars for the transition
     setClip(undefined)
     setFailed(false)
     setPlaying(false)

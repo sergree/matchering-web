@@ -62,7 +62,7 @@ export function issues(job: Job, tracks: Input[]) {
   if (job.error) errors.push({ file: name(job.error.reference_id), ...job.error })
   for (const item of job.items) {
     if (!item.error) continue
-    // A single pair takes the direct path, so even reference errors belong to its only item
+    // For one pair, Core reports reference errors (41xx) on the mix
     const reference = tracks.length === 2 && tracks.every(t => t.referenceCount === undefined) &&
       Math.floor((item.error.code ?? 0) / 100) === 41
     const file = reference ? tracks.find(t => t.side === "reference")?.name : name(item.target_id)

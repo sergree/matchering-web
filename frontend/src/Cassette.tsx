@@ -92,7 +92,7 @@ export function Cassette({ tracks, actions, spinning, locked, mode }: Props) {
     const invalid = files.some(t => t.error)
     const busy = files.some(t => !t.id && !t.error)
     const right = side === "reference" ? profile : undefined
-    const text = busy ? mode ? "Checking…" : "Uploading..." : invalid ? "Check files"
+    const text = busy ? mode ? "Checking…" : "Uploading…" : invalid ? "Check files"
       : right?.referenceCount ? "Profile · " + count(right.referenceCount, "track")
       : n ? count(n, "track") : hint[side]
     const replace = right ?? (full(side) && n === 1 ? files[0] : undefined)
