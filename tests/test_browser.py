@@ -196,6 +196,7 @@ def test_separate_static_builds() -> None:
         assert not (directory / "share.png").exists() and not (directory / "sitemap.xml").exists()
     (archive,) = (browser / "assets").glob("core-*.zip")
     with ZipFile(archive) as core:
+        assert all(member.create_system == 3 for member in core.infolist())
         assert [p for p in core.namelist() if p.startswith("matchering_web/")] == ["matchering_web/wav.py"]
         for package in ("matchering", "matchering_lowess", "matchering_resampler"):
             (path,) = [p for p in core.namelist() if p.startswith(package + "-") and p.endswith("/licenses/LICENSE")]
