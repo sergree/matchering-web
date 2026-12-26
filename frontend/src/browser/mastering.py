@@ -13,6 +13,8 @@ import soundfile as sf
 from matchering.checker import check_equality
 from matchering.report import measure
 
+from matchering_web.wav import ends_early
+
 CONFIG = mg.Config(temp_folder="/tmp", max_length=600)
 ROOT = Path("audio")
 MIX = ROOT / "mix"
@@ -39,12 +41,8 @@ class BrowserLimit(InvalidFile):
 
 
 def check_audio(path: Path) -> None:
-    with path.open("rb") as stream:
-        header = stream.read(12)
-    if header[:4] == b"RIFF" and header[8:] == b"WAVE":
-        size = int.from_bytes(header[4:8], "little")
-        if size != 0xFFFFFFFF and size + 8 > path.stat().st_size:
-            raise InvalidFile("This WAV ends early. Export the whole track again.")
+    if ends_early(path):
+        raise InvalidFile("This WAV ends early. Export the whole track again.")
     try:
         # SoundFile bounds read() by the frame count of a seekable file. Validate that count
         # on the very same immutable input before Core is allowed to allocate an array.

@@ -59,7 +59,7 @@ test("one profile replaces the list of references, even if it represents only on
   }
 })
 
-test("the tab resumes either the job or just the side kept for the next master", t => {
+test("the tab restores a retry, an accepted job or the files kept for the next master", t => {
   const store = new Map()
   const previous = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage")
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
@@ -74,7 +74,10 @@ test("the tab resumes either the job or just the side kept for the next master",
   const mix = { side: "mix", id: "m", name: "Mix.wav" }
   const profile = { side: "reference", id: "p", name: "Album.mgprofile", referenceCount: 3 }
   const settings = { eq_strength: 0, dither: false, float32: true }
-  const ticket = { jobId: "done", key: "key", tracks: [mix, profile], settings }
+  const pending = { key: "key", tracks: [mix, profile], settings }
+  remember(pending)
+  assert.deepEqual(restore(), { retry: pending })
+  const ticket = { ...pending, jobId: "done" }
   const tracks = ticket.tracks.map(t => ({ ...t, key: t.id, file: { private: true } }))
   for (const [keep, expected] of [["mix", [mix]], ["reference", [profile]], ["both", ticket.tracks]]) {
     remember(ticket)
@@ -82,7 +85,12 @@ test("the tab resumes either the job or just the side kept for the next master",
     remember(draft(keep, tracks, settings))
     assert.deepEqual(restore(), { draft: { keep, tracks: expected, settings } })
   }
+  remember(pending)
   remember(draft("none", tracks, settings))
+  assert.deepEqual(restore(), {})
+  remember(ticket)
+  globalThis.sessionStorage.setItem = () => { throw new Error("Quota exceeded") }
+  remember(pending)
   assert.deepEqual(restore(), {})
   assert.equal(draft("mix", [profile], settings), undefined)
   assert.equal(draft("mix", [mix, { side: "mix" }], settings), undefined)

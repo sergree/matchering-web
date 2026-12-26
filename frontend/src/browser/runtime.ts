@@ -20,7 +20,7 @@ export interface Python {
   }
 }
 
-// Nothing in the runtime is imported until the entire bundle passes verification.
+// Nothing in the runtime is imported until the entire bundle passes verification
 async function verifiedModule(bytes: Blob) {
   const url = URL.createObjectURL(new Blob([bytes], { type: "text/javascript" }))
   try {

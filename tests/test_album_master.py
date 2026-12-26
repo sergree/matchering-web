@@ -239,7 +239,7 @@ def test_only_the_lossy_mix_gets_a_warning_even_with_an_mp3_reference(server: Se
         return stream.getvalue()
 
     api = server.api
-    # Equal lengths make the worker read the MP3 mix twice, once to check for a copy and once to master it.
+    # Equal lengths make the worker read the MP3 mix twice, once to check for a copy and once to master it
     mixes = [api.upload("one.mp3", mp3(1)), api.upload("two.wav", stereo(2, 2))]
     reference = api.upload("reference.mp3", mp3(3))
     status = api.settled(api.start(mixes, reference)["job_id"])

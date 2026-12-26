@@ -94,7 +94,10 @@ export class ApiError extends Error {
   }
 }
 
+export class SessionExpired extends ApiError {}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const current = session
   const response = await fetch("/api/v1/" + path, { cache: "no-store", ...init })
   if (!response.ok) {
     const error = await response.json().catch(() => null)
@@ -103,9 +106,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (error?.code === "4107") message = "Can't read this profile. Choose another or recreate it from the audio."
     if (error?.code === "4108") message = "Different sample rate or FFT size. Try the original reference tracks."
     if (error?.code === "not_audio") message = "Can't read this file. Try a WAV or FLAC file."
-    if (response.status === 403) {
-      session = undefined
-      message = "Your session has expired. Add your files again."
+    if (response.status === 403 && error?.code === "session_required") {
+      if (session === current) session = undefined
+      throw new SessionExpired(403, "Your session has expired. Add your files again.")
     }
     throw new ApiError(response.status, message)
   }
@@ -121,15 +124,31 @@ function openSession() {
   return navigator.locks ? navigator.locks.request("matchering-session", open) : open()
 }
 
-export async function upload(file: File, signal: AbortSignal) {
+async function ensureSession() {
+  const opening = session ??= openSession()
   try {
-    await (session ??= openSession())
+    await opening
+  } catch (error) {
+    // The session belongs to every waiting upload, even if the first one was cancelled
+    if (session === opening) session = undefined
+    throw error
+  }
+}
+
+export async function upload(file: File, signal: AbortSignal) {
+  async function send() {
+    signal.throwIfAborted()
+    await ensureSession()
+    signal.throwIfAborted()
     const body = new FormData()
     body.set("file", file)
-    return await request<{ file_id: string; reference_count?: number }>("files", { ...post, signal, body })
+    return request<{ file_id: string; reference_count?: number }>("files", { ...post, signal, body })
+  }
+  try {
+    return await send()
   } catch (error) {
-    if (!signal.aborted) session = undefined
-    throw error
+    if (!(error instanceof SessionExpired)) throw error
+    return send()
   }
 }
 

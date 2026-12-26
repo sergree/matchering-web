@@ -1,7 +1,7 @@
 // Copyright (C) 2016-2027 Sergree
 // GPLv3, see LICENSE for more details.
 
-import type { Input, Settings, Side, Ticket } from "./api"
+import type { Input, Selection, Settings, Side, Ticket } from "./api"
 import type { Track } from "./Cassette"
 
 export type Keep = Side | "both" | "none" | "expired"
@@ -29,32 +29,35 @@ export function retryExpired(tracks: Track[]): Track[] {
 export function draft(keep: Keep, tracks: Track[], settings: Settings): Draft | undefined {
   if (keep === "none" || keep === "expired") return
   const kept = tracks.filter(t => keep === "both" || t.side === keep)
-  // Never restore just part of a reference blend while a replacement is uploading.
+  // Never restore just part of a reference blend while a replacement is uploading
   if (!kept.length || kept.some(t => !t.id)) return
   return { keep, tracks: inputs(kept), settings }
 }
 
-export function restore(): { ticket?: Ticket; draft?: Draft } {
+export function restore(): { ticket?: Ticket; retry?: Selection; draft?: Draft } {
   try {
     const saved = JSON.parse(sessionStorage.getItem(key) ?? "null")
-    if (!Array.isArray(saved?.tracks)) return {}
+    if (!Array.isArray(saved?.tracks) || !saved.settings || !saved.tracks.length) return {}
+    if (!saved.tracks.every((t: Input) => typeof t?.id === "string" && typeof t.name === "string" &&
+      (t.side === "mix" || t.side === "reference"))) return {}
     if (typeof saved.jobId === "string") return { ticket: saved }
-    if (["mix", "reference", "both"].includes(saved.keep) && saved.settings &&
-        saved.tracks.every((t: Input) => typeof t?.id === "string" && typeof t.name === "string")) {
-      return { draft: saved }
+    if (typeof saved.key === "string" && saved.key &&
+      saved.tracks.some((t: Input) => t.side === "mix") && saved.tracks.some((t: Input) => t.side === "reference")) {
+      return { retry: saved }
     }
+    if (["mix", "reference", "both"].includes(saved.keep)) return { draft: saved }
   } catch {
-    // The app also works with browser storage disabled.
+    // Start fresh when the browser blocks storage
   }
   return {}
 }
 
-export function remember(value?: Ticket | Draft) {
+export function remember(value?: Selection | Ticket | Draft) {
   try {
-    // A full tab store must not bring the previous job back.
+    // Clear the old job first in case the new one exceeds the storage quota
     sessionStorage.removeItem(key)
     if (value) sessionStorage.setItem(key, JSON.stringify(value))
   } catch {
-    // Only resuming after a refresh needs session storage.
+    // The current screen still works without storage
   }
 }

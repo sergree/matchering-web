@@ -19,7 +19,7 @@ from .sweep import OLD_DATABASE, OWN, SPOOL, Taken, hold, leftovers, old
 
 USER = "matchering"
 HOST = "0.0.0.0"
-# Keep the cache separate from anything already on the volume, including a previous installation of 0.1.x.
+# Keep the cache separate from anything already on the volume, including a previous installation of 0.1.x
 CACHE = "matchering-web"
 
 
@@ -84,7 +84,7 @@ def _run_as_user(volume: str, folder: str, held: int | None) -> int | None:
     os.setgid(record.pw_gid)
     os.environ["HOME"] = record.pw_dir
     if held is not None and os.path.lexists(os.path.join(volume, OLD_DATABASE)):
-        # Only the old image's root-owned database and media may still need root.
+        # Only the old image's root-owned database and media may still need root
         os.seteuid(record.pw_uid)
         return record.pw_uid
     os.setuid(record.pw_uid)

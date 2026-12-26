@@ -4,7 +4,7 @@
 import { useEffect, useRef } from "react"
 import styles from "./App.module.css"
 
-// The same two ribbons as on the Matchering site. Only redraw when the canvas resizes
+// The ribbons only need redrawing when the canvas changes size
 function draw(canvas: HTMLCanvasElement) {
   const scale = Math.min(2, window.devicePixelRatio || 1)
   const w = canvas.clientWidth
@@ -20,7 +20,7 @@ function draw(canvas: HTMLCanvasElement) {
     return seed / 2147483647
   }
   ctx.globalCompositeOperation = "lighter"
-  // On phones, keep the folds in proportion to the width of the wordmark.
+  // On phones, keep the folds in proportion to the width of the wordmark
   const narrow = w < 780
   const length = narrow ? w * .53 : w / 2 - 80
   const wave = narrow ? Math.min(.55, .24 * w / h) : Math.min(1, w / 870 + .1)

@@ -4,11 +4,14 @@
 """Who may call the API, what it refuses, and what it keeps."""
 
 import struct
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from matchering_web.app import API, COOKIE, JobRequest, JobStatus
+from matchering_web.app import API, COOKIE, create_app
+from matchering_web.schema import JobRequest, JobStatus
 from matchering_web.settings import LONGEST_TRACK_SEC, MB, Settings
 
 from .helpers import (
@@ -68,7 +71,7 @@ CUT = [
 INVALID_JOBS = [
     {"target_ids": [], "reference_ids": ["t"]},
     {"target_ids": ["t"], "reference_ids": []},
-    # Several IDs are fine now, the same one twice is not: a list names files, it does not count them
+    # Each file may appear only once per list
     {"target_ids": ["t", "t"], "reference_ids": ["r"]},
     {"target_ids": ["t"], "reference_ids": ["r", "r"]},
     {"target_ids": "t", "reference_ids": ["r"]},
@@ -127,6 +130,31 @@ def test_check_uploads_is_scoped_to_the_session_and_does_not_renew_files(server:
     assert server.client.post(path, headers=MARKER, json=body).json() == [second]
     for ids in ([], [first] * 9):
         assert server.client.post(path, headers=MARKER, json={"file_ids": ids}).status_code == 422
+
+
+def test_two_ports_share_a_cookie_jar_but_keep_their_sessions(server: Server, tmp_path: Path) -> None:
+    first = server.client
+    mix = server.api.upload("one.wav", wav_bytes(2, seed=1))["file_id"]
+    path = f"{API}/files/check"
+    settings = replace(Settings.from_env(), data_dir=str(tmp_path / "second"))
+    with TestClient(create_app(settings), base_url="http://127.0.0.1:8361") as second:
+        second.cookies.jar = first.cookies.jar
+        assert second.post(f"{API}/session", headers=MARKER).json()["created"]
+        for client, expected in ((first, [mix]), (second, [])):
+            response = client.post(path, headers=MARKER, json={"file_ids": [mix]})
+            assert response.json() == expected
+            assert not client.post(f"{API}/session", headers=MARKER).json()["created"]
+
+    # A proxy can expose the same server on a different port
+    for port in (8360, 5173, 8360):
+        host = {"Host": f"127.0.0.1:{port}"}
+        opened = first.post(f"{API}/session", headers=MARKER | host)
+        cookie = opened.headers["set-cookie"].partition("=")[0]
+        paths = first.get("/openapi.json", headers=host).json()["paths"]
+        for route in (path, f"{API}/session"):
+            params = paths[route]["post"]["parameters"]
+            [param] = [p for p in params if p["in"] == "cookie"]
+            assert param["name"] == cookie and param["required"] == (route == path)
 
 
 def test_the_session_lives_in_an_httponly_cookie(server: Server) -> None:
@@ -489,3 +517,11 @@ def test_a_job_limit_that_is_not_a_whole_positive_number_is_refused_at_start(
     monkeypatch.setenv(name, value)
     with pytest.raises(ValueError, match=name):
         Settings.from_env()
+
+
+def test_file_limit_leaves_room_for_both_sides(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MGW_MAX_FILES", "1")
+    with pytest.raises(ValueError, match="MGW_MAX_FILES"):
+        Settings.from_env()
+    monkeypatch.setenv("MGW_MAX_FILES", "2")
+    assert Settings.from_env().max_profile_references == 1

@@ -14,6 +14,12 @@ BUILD = Path(__file__).parent / "build"
 PACKAGES = ("matchering", "matchering-lowess", "matchering-resampler")
 
 
+def _write_member(archive: ZipFile, name: str, data: str | bytes) -> None:
+    member = ZipInfo(name)
+    member.create_system = 3  # Use Unix metadata on every build host
+    archive.writestr(member, data, compress_type=ZIP_DEFLATED)
+
+
 def main() -> None:
     BUILD.mkdir(exist_ok=True)
     path = BUILD / "core.zip"
@@ -22,6 +28,10 @@ def main() -> None:
         "The core ZIP contains the Python sources and each package's license.",
     ]
     with ZipFile(path, "w") as archive:
+        # Only the shared header check belongs in the worker
+        module = "matchering_web/wav.py"
+        source = (BUILD.parents[1] / "src" / module).read_text(encoding="utf-8")
+        _write_member(archive, module, source)
         for name in PACKAGES:
             package = distribution(name)
             folder = name.replace("-", "_")
@@ -44,9 +54,7 @@ def main() -> None:
                 module = root == folder and key.endswith((".py", ".typed"))
                 metadata = root.endswith(".dist-info") and (file.name == "METADATA" or "/licenses/" in key)
                 if module or metadata:
-                    member = ZipInfo(key)
-                    member.create_system = 3
-                    archive.writestr(member, file.read_binary(), compress_type=ZIP_DEFLATED)
+                    _write_member(archive, key, file.read_binary())
 
     digest = base64.b64encode(hashlib.sha256(path.read_bytes()).digest()).decode("ascii")
     info = {

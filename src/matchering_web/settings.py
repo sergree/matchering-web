@@ -54,12 +54,15 @@ class Settings:
     @classmethod
     def from_env(cls, *, local_only: bool = False) -> "Settings":
         """Read the MGW_ variables, fall back to their defaults, and refuse what cannot work."""
+        max_files = _positive_int("MGW_MAX_FILES", 40)
+        if max_files < 2:
+            raise ValueError("MGW_MAX_FILES must be at least 2 for a mix and a reference")
         return cls(
             data_dir=os.environ.get("MGW_DATA_DIR") or os.path.join(tempfile.gettempdir(), "matchering-web"),
             max_upload_bytes=_positive_int("MGW_MAX_UPLOAD_MB", 256) * MB,
             max_length_sec=_at_most("MGW_MAX_LENGTH_SEC", LONGEST_TRACK_SEC, LONGEST_TRACK_SEC),
             max_decoded_bytes=_positive_int("MGW_MAX_DECODED_MB", 2048) * MB,
-            max_files=_positive_int("MGW_MAX_FILES", 40),
+            max_files=max_files,
             max_total_bytes=_positive_int("MGW_MAX_TOTAL_MB", 8192) * MB,
             max_total_decoded_bytes=_positive_int("MGW_MAX_DECODED_TOTAL_MB", 16384) * MB,
             disk_reserve_bytes=_positive_int("MGW_DISK_RESERVE_MB", 64) * MB,
@@ -88,7 +91,7 @@ def _address(name: str) -> str | None:
     if not (plain and fits):
         raise ValueError(f"{name} must be a host name with an optional port, such as 192.168.1.10:8360, not {value!r}")
     if parts.port is not None:
-        # Browsers serialize the port as a decimal number without leading zeros.
+        # Browsers serialize the port as a decimal number without leading zeros
         value = f"{value.rpartition(':')[0]}:{parts.port}"
     return value.lower()
 

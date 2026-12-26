@@ -18,6 +18,7 @@ export function useEngine(receive: (reply: Reply) => void) {
 
   useEffect(() => {
     if (!window.isSecureContext || !window.Worker || !window.WebAssembly || !crypto.subtle) {
+      // oxlint-disable-next-line react/set-state-in-effect -- Check browser support on each startup attempt
       setFailure("Use a desktop browser with WebAssembly and a secure connection, or run locally.")
       return
     }

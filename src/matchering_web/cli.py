@@ -20,13 +20,12 @@ from typing import TYPE_CHECKING
 
 import uvicorn
 
-from . import __version__
+from . import DEFAULT_PORT, __version__
 
 if TYPE_CHECKING:
     from starlette.types import ASGIApp
 
 HOST = "127.0.0.1"
-DEFAULT_PORT = 8360
 PREFIX = "matchering-web-"
 # Seconds that a request still in progress may take to end after Ctrl+C
 GRACE = 2.0

@@ -5,14 +5,14 @@ import { flushSync } from "react-dom"
 import app from "./App.module.css"
 import tape from "./Cassette.module.css"
 
-// Measure children after the parent has started moving so they only travel the remaining distance.
+// Measure children after the parent has started moving so they only travel the remaining distance
 const parts = [
   "main h1", "." + app.subtitle, "." + app.waves, "." + tape.shell,
   "." + app.workspace, "." + app.tools + " button", "." + app.drawer + ":not([inert])",
 ]
 const motion = { duration: 320, easing: "ease", composite: "add" } as const
 
-// The WAV row keeps its position relative to the player when the ZIP and expiry appear.
+// The WAV row keeps its position relative to the player when the ZIP and expiry appear
 function bounds(element: Element) {
   return (element.querySelector("." + app.wav) ?? element).getBoundingClientRect()
 }
@@ -22,7 +22,7 @@ export function changeScreen(update: () => void) {
     update()
     return
   }
-  // Commit before animating so an immediate reload resumes the new screen.
+  // Commit before animating so an immediate reload resumes the new screen
   const before = parts.map(selector => {
     const element = document.querySelector(selector)
     return element && bounds(element)

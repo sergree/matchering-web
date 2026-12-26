@@ -476,7 +476,7 @@ def test_a_file_where_the_server_needs_a_folder_stops_it_with_a_message(
     assert shown.out == "" and shown.err == (
         f"matchering-web: Matchering Web needs a private folder at {container.cache}. Choose another data directory.\n"
     )
-    # A failed startup must release its lock as well.
+    # A failed startup must release its lock as well
     handle = sweep.hold(str(container.cache))
     assert handle is not None
     os.close(handle)

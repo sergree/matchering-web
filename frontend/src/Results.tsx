@@ -23,6 +23,7 @@ interface Props {
 function DownloadTime({ expires }: { expires: string }) {
   const end = new Date(expires)
   const time = end.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+  // oxlint-disable-next-line react/purity -- A tab can stay open past midnight
   const day = end.toDateString() === new Date().toDateString()
     ? "" : end.toLocaleDateString([], { month: "short", day: "numeric" }) + ", "
   return <p className={s.expiry}>Download links work until <time dateTime={expires}>{day}{time}</time>.</p>
@@ -171,11 +172,11 @@ export function Results({ ticket, edit: onEdit }: Props) {
         <>
           {!ready && <Cassette tracks={ticket.tracks.map(t => ({ ...t, key: t.id }))} spinning={job?.state === "running"} />}
           <div className={s.progress} data-preview={ready > 0}>
-            <h2 role="status">{job ? progress(job) : "Getting job status..."}</h2>
+            <h2 role="status">{job ? progress(job) : "Getting job status…"}</h2>
             <p title={file}><bdi>{file}</bdi></p>
             {job && job.stage !== "packaging" && (
               <button className={s.link} disabled={stopping || job.state === "cancelling"} onClick={cancel}>
-                {stopping || job.state === "cancelling" ? "Cancelling..." : "Cancel"}
+                {stopping || job.state === "cancelling" ? "Cancelling…" : "Cancel"}
               </button>
             )}
             {cancelError && <p role="alert">Could not confirm cancellation. Check the job status and try again.</p>}
@@ -183,7 +184,7 @@ export function Results({ ticket, edit: onEdit }: Props) {
         </>
       )}
       {offline && <p role="status" className={s.problem}>
-        Connection lost. Reconnecting... <button className={s.link} onClick={retry}>Retry now</button>
+        Connection lost. Reconnecting… <button className={s.link} onClick={retry}>Retry now</button>
       </p>}
       {errors.length > 0 && (
         <div className={s.issues} role="alert">

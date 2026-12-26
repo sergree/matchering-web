@@ -14,7 +14,7 @@ import type { Keep } from "../session"
 import { progress } from "../status"
 import { changeScreen } from "../transition"
 import { BrowserHelp, Local, Mode } from "./About"
-import { filename, fitSelection, formats, limits, selectionProblem } from "./rules"
+import { filename, fitSelection, formats, limits, selectionHint, selectionProblem } from "./rules"
 import type { Reply, Source } from "./rules"
 import { useEngine } from "./useEngine"
 import versions from "../../build/versions.json?raw"
@@ -27,13 +27,13 @@ const moreTracks = (
 )
 const capacity = {
   mix: <Local label="Install Matchering Web for free with uvx or Docker to master multiple mixes together">{moreTracks}</Local>,
-  reference: <Local label="Install Matchering Web for free with uvx or Docker to use more than 3 references">{moreTracks}</Local>,
+  reference: <Local label={`Install Matchering Web for free with uvx or Docker to use more than ${limits.reference} references`}>{moreTracks}</Local>,
 }
 
 function SelectionMessage({ children }: { children: ReactNode }) {
-  // Retain the text while its row folds away, without keeping any links interactive.
   const [last, remember] = useState<ReactNode>()
   useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- Keep the previous text visible as the row collapses
     if (children) remember(children)
   }, [children])
 
@@ -44,7 +44,7 @@ function SelectionMessage({ children }: { children: ReactNode }) {
   )
 }
 
-// A failed measurement cannot take away downloads already held by this tab.
+// A failed measurement cannot take away downloads already held by this tab
 function withUnavailableDetails(job: Job): Job {
   const item = job.items[0]
   if (item.details?.state === "done") return job
@@ -164,7 +164,7 @@ function Browser() {
 
   function referenceLimit() {
     setNotice(<span className={s.notice}>
-      Select a file name to replace one of the 3 references.
+      Select a file name to replace one of the {limits.reference} references.
     </span>)
   }
 
@@ -212,7 +212,7 @@ function Browser() {
     if (failure) reset()
     else {
       release()
-      // Keep the verified runtime ready for the next pair, including offline.
+      // Keep the verified runtime ready for the next pair, including offline
       send({ type: "clear" })
     }
   }
@@ -250,7 +250,7 @@ function Browser() {
         <progress value={percent} max={100} aria-label="Engine download" />
         <span aria-hidden="true">{percent}%</span>
       </div>
-      <p className={s.privacy}>No installation. Your audio stays on this device.</p>
+      <p className={s.privacy}>No installation. Your audio stays on your device.</p>
     </div>
   )
 
@@ -259,7 +259,7 @@ function Browser() {
       versions={<span>Core {version.core} · Web {version.web}</span>}>
       {!job ? (
         <Setup tracks={deck} actions={{ choose, remove, settings, configure }} locked={checking}
-          mode={{ formats, max: limits, hint: "Choose 1 mix and up to 3 references.",
+          mode={{ formats, max: limits, hint: selectionHint,
             onFull: referenceLimit, capacity }}
           afterActions={<SelectionMessage>{notice}</SelectionMessage>}
           subtitle={

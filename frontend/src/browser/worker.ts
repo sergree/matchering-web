@@ -5,7 +5,7 @@ import type { Bundle } from "./download"
 import { initialize } from "./runtime"
 import type { Python } from "./runtime"
 import { isProfile, masteringError } from "../status"
-import { errorSource, measurementResult, validSettings, validSources } from "./rules"
+import { errorSource, measurementResult, selectionHint, validSettings, validSources } from "./rules"
 import type { Source, Reply, Request } from "./rules"
 
 let port: MessagePort
@@ -61,7 +61,7 @@ async function processFiles(request: Extract<Request, { files: Source[] }>) {
   try {
     const { files } = request
     if (!validSources(files, request.type === "inspect")) {
-      throw new InvalidInput("Choose one mix and up to three references.")
+      throw new InvalidInput(selectionHint)
     }
     if (request.type === "inspect") {
       let count: number | undefined
@@ -133,7 +133,7 @@ self.onmessage = async ({ data }: MessageEvent<{ port: MessagePort; bundle: Bund
     send({ type: "failed", message: "Couldn’t start the audio engine." })
     return
   }
-  // Serialize all access to MEMFS, including reset during a measurement.
+  // Serialize all access to MEMFS, including reset during a measurement
   let pending = Promise.resolve()
   port.onmessage = ({ data }: MessageEvent<Request>) => {
     pending = pending.then(async () => {

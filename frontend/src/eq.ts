@@ -8,7 +8,7 @@ export function frequencyX(hz: number) {
 }
 
 export function eqPlot(eq: Report["eq"]) {
-  // Use one symmetric dB scale for both curves over the audible band.
+  // Use one symmetric dB scale for both curves over the audible band
   let peak = 0
   for (const curve of [eq.mid_db, eq.side_db]) {
     curve?.forEach((value, i) => {
