@@ -73,10 +73,14 @@ export function checkBrowserLibraries(text: string) {
   }
 }
 
+export function sourceRef(version: string) {
+  return version.includes(".dev") ? "develop" : version.replace("rc", "-rc")
+}
+
 function noticesText(browser: boolean, entries: Entry[]) {
   const version = read("../pyproject.toml").match(/^version = "([^"]+)"$/m)?.[1]
   if (!version) throw new Error("Missing Matchering Web version")
-  const ref = version.includes(".dev") ? "develop" : "v" + version.replace("rc", "-rc")
+  const ref = sourceRef(version)
   const { packages } = JSON.parse(read("package-lock.json"))
   const libraries = browser ? read("browser-libraries.txt") : ""
   if (browser) checkBrowserLibraries(libraries)

@@ -5,10 +5,16 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 
-import { checkBrowserLibraries, formatLicenses } from "../notices.ts"
+import { checkBrowserLibraries, formatLicenses, sourceRef } from "../notices.ts"
 import { base, pins } from "../src/browser/download.ts"
 
 const notices = readFileSync(new URL("../browser-libraries.txt", import.meta.url), "utf8").replaceAll("\r\n", "\n")
+
+test("source links in the notices use the same tags as Docker and GitHub", () => {
+  assert.equal(sourceRef("1.0.0.dev0"), "develop")
+  assert.equal(sourceRef("1.0.0rc1"), "1.0.0-rc1")
+  assert.equal(sourceRef("1.0.0"), "1.0.0")
+})
 
 test("the Browser notices cover the pinned runtime and every wheel", () => {
   checkBrowserLibraries(notices)
