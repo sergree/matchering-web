@@ -2,7 +2,7 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 1.0.0 - 2026-12-27
 
 **Upgrading from 0.1.x?** Save your masters first. [Updating Docker](README.md#update-with-docker) reuses the same volume, but sessions and temporary files from the old app won't carry over.
 

@@ -19,9 +19,8 @@ RUN npm run build
 # The package: the wheel from the sdist, installed with the runtime dependencies that uv.lock names
 FROM base AS package
 COPY --from=uv /uv /uvx /bin/
-# Git fetches the three packages of the library at the revision that uv.lock names
 RUN apt-get update \
- && apt-get install --yes --no-install-recommends git ca-certificates \
+ && apt-get install --yes --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY pyproject.toml uv.lock README.md LICENSE ./

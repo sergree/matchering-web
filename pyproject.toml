@@ -1,6 +1,6 @@
 [project]
 name = "matchering-web"
-version = "1.0.0.dev0"
+version = "1.0.0"
 description = "Self-hosted reference mastering with Matchering"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -25,7 +25,7 @@ classifiers = [
 ]
 dependencies = [
     "fastapi>=0.168.4",
-    "matchering==2.1.0.dev0",
+    "matchering==2.1.0",
     "pydantic>=2.9.0",
     "python-multipart>=0.0.37",
     "soundfile>=0.11.0",
@@ -53,12 +53,6 @@ dev = [
     "ruff>=0.17.7",
     "ty>=1.4.0",
 ]
-
-# Use the same revision for all three packages until Matchering 2.1.0 ships on PyPI
-[tool.uv.sources]
-matchering = { git = "https://github.com/sergree/matchering", rev = "777185d7847ed1b49cb0dd5d55e5c29a65ec8535" }
-matchering-lowess = { git = "https://github.com/sergree/matchering", rev = "777185d7847ed1b49cb0dd5d55e5c29a65ec8535", subdirectory = "packages/matchering-lowess" }
-matchering-resampler = { git = "https://github.com/sergree/matchering", rev = "777185d7847ed1b49cb0dd5d55e5c29a65ec8535", subdirectory = "packages/matchering-resampler" }
 
 [tool.ruff]
 line-length = 120
