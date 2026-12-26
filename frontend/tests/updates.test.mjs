@@ -6,7 +6,7 @@ import { test } from "node:test"
 
 import { checkForUpdates, updateGuide } from "../src/updates.ts"
 
-const release = { tag_name: "v1.10.0", draft: false, prerelease: false }
+const release = { tag_name: "1.10.0", draft: false, prerelease: false }
 
 test("one public request checks Web without sending the installed version or following redirects", async t => {
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(release))
@@ -42,8 +42,8 @@ test("a missing or invalid stable release cannot give the all clear", async t =>
   }
   for (const change of [
     { draft: true }, { prerelease: true }, { prerelease: undefined },
-    { tag_name: "1.11.0" }, { tag_name: "v1.11" }, { tag_name: "v1.11.0-rc1" },
-    { tag_name: "v1.11.0/path" }, { tag_name: ["v1.11.0"] },
+    { tag_name: "v1.11.0" }, { tag_name: "1.11" }, { tag_name: "1.11.0-rc1" },
+    { tag_name: "1.11.0/path" }, { tag_name: ["1.11.0"] }, { tag_name: "1.011.0" },
   ]) {
     response = Response.json({ ...release, ...change })
     await assert.rejects(checkForUpdates("1.10.0"))

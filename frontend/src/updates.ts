@@ -10,9 +10,9 @@ export function updateGuide(installation: Versions["installation"]) {
   return guide + "updating"
 }
 
-// Web publishes vX.Y.Z. The installed Python package may still be a development build or an RC.
+// Web publishes X.Y.Z. The installed Python package may still be a development build or an RC.
 function newerRelease(installed: string, tag: string) {
-  const latest = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(tag)
+  const latest = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(tag)
   const local = /^(\d+)\.(\d+)\.(\d+)((?:rc|\.dev)\d+)?$/.exec(installed)
   if (!latest || !local) throw new Error("Unrecognized Web version")
 
@@ -37,5 +37,5 @@ export async function checkForUpdates(installed: string) {
     throw new Error("Expected a published stable release")
   }
   const tag: string = release.tag_name
-  return newerRelease(installed, tag) ? tag.slice(1) : null
+  return newerRelease(installed, tag) ? tag : null
 }

@@ -4,6 +4,14 @@ on:
   pull_request:
   push:
     branches: [develop, master]
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      pages:
+        type: boolean
+        required: true
 
 permissions:
   contents: read
@@ -49,6 +57,7 @@ jobs:
       - name: Build the wheel and test it instead of the sources
         run: |
           uv build
+          uvx twine@7.0.0 check --strict dist/*
           uv sync --locked --no-install-project
           uv pip install --no-deps dist/*.whl
           location="$(uv run --no-sync python -c 'import matchering_web; print(matchering_web.__file__)')"
@@ -58,6 +67,26 @@ jobs:
           esac
           test -f "$(dirname "$location")/static/index.html"
           uv run --no-sync pytest
+      - name: Verify the release archives and install with published dependencies
+        if: inputs.version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          wheel="dist/matchering_web-$VERSION-py3-none-any.whl"
+          test -s "$wheel"
+          test -s "dist/matchering_web-$VERSION.tar.gz"
+          test "$(uvx --no-cache --from "$wheel" matchering-web --version)" = "matchering-web $VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.version
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: inputs.pages
+        with:
+          path: build/pages/
+          retention-days: 7
 
   docker:
     name: The Docker image on linux/amd64
