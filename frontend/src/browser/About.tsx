@@ -23,16 +23,18 @@ function Memory() {
         <thead><tr><th>Mix</th><th>Reference</th><th>Memory</th></tr></thead>
         <tbody>
           <tr><td>3 min</td><td>3 min</td><td>1.8 GB</td></tr>
-          <tr><td>5 min</td><td>5 min</td><td>2.3 GB</td></tr>
+          <tr><td>5 min</td><td>5 min</td><td>2.5 GB</td></tr>
           <tr><td>3 min</td><td>10 min</td><td>2.9 GB</td></tr>
-          <tr><td>10 min</td><td>3 min</td><td>4.2 GB</td></tr>
-          <tr><td>10 min</td><td>10 min</td><td>4.1 GB</td></tr>
+          <tr><td>10 min</td><td>3 min</td><td>4.4 GB</td></tr>
+          <tr><td>10 min</td><td>10 min</td><td>4.6 GB</td></tr>
         </tbody>
       </table>
-      <p>Low memory can close this tab. Even small MP3s expand in memory. The extra 32-bit WAV adds about 200 MiB for a 10-minute mix.</p>
+      <p>Low memory can close this tab. Even small MP3s expand in memory. The extra 32-bit float WAV adds about 0.2 GB for a 10-minute mix.</p>
     </>
   )
 }
+
+const saveReminder = <>Save your WAVs before using <strong>Master another</strong>, refreshing the tab or closing it.</>
 
 export function Mode() {
   return (
@@ -40,11 +42,11 @@ export function Mode() {
       <Dialog label="Browser · WebAssembly" title="Mastering in your browser" className={s.badge}
         trigger={<><span><span className={s.wide}>Browser · </span>WebAssembly</span><Icon name="info" /></>}>
         <p><strong>Your audio stays on your device.</strong> Your browser downloads the engine from this site and jsDelivr.
-          Once it loads, you can master offline. Airplane mode works too. Save your results before closing or refreshing this tab.</p>
+          Once it loads, you can master offline. Airplane mode works too. {saveReminder}</p>
         <p>{selectionHint} Each track can be up to <strong>10 minutes</strong> and <strong>256 MiB</strong>.
           For larger sets, use a saved profile with up to 39 references (5 MiB).</p>
         <Memory />
-        <p>For albums, more references or longer tracks, <Local>run Matchering Web locally for free with uvx or Docker</Local>.</p>
+        <p>For albums, more references or tracks up to 15 minutes long, <Local>run Matchering Web locally for free with uvx or Docker</Local>.</p>
       </Dialog>
     </div>
   )
@@ -54,7 +56,7 @@ export function BrowserHelp() {
   return (
     <Help limits={limits} guide={<Local>Run locally</Local>}>
       <p>Use mono or stereo WAV, FLAC or MP3 at 44.1 or 48 kHz. Each track can be up to 10 minutes and 256 MiB.</p>
-      <p>Save your masters before you close or refresh this tab.</p>
+      <p>{saveReminder}</p>
       <details className={s.more}>
         <summary><Icon name="down" />How much memory will I need?</summary>
         <div><Memory /></div>

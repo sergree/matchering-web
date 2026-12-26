@@ -3,11 +3,12 @@
 [![License](https://img.shields.io/pypi/l/matchering-web)](https://github.com/sergree/matchering-web/blob/master/LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/matchering-web)](https://pypi.org/project/matchering-web/)
 [![Python versions](https://img.shields.io/pypi/pyversions/matchering-web)](https://pypi.org/project/matchering-web/)
+[![Powered by Matchering](https://raw.githubusercontent.com/sergree/matchering/master/images/powered-by-matchering.svg)](https://github.com/sergree/matchering)
 
-Free, open source audio mastering. Pick a reference track you love. [Matchering](https://github.com/sergree/matchering) uses it as a guide for loudness, tonal balance and stereo width.
+Free, open source audio mastering. Pick a [reference track](https://sergree.github.io/matchering/docs/reference.html) with the sound you want. [Matchering](https://github.com/sergree/matchering) uses it as a guide for loudness, tonal balance and stereo width.
 
 - **[Master in your browser](https://sergree.github.io/matchering-web/)** without installing anything. Your audio stays on your device.
-- **[Run locally](#run-locally)** to master an entire album with another album.
+- **[Run locally](#run-locally)** for longer tracks or to master one album with another.
 
 ## How it works
 
@@ -28,13 +29,15 @@ Making an album? In Local, drop all your mixes on the left and all your referenc
 | Per track | 10 min, 256 MiB | 15 min, 256 MiB |
 | Results | Save before closing or refreshing | Download within an hour |
 
-Both take WAV, FLAC and MP3. For Browser, use mono or stereo at 44.1 or 48 kHz. A pair of five-minute stereo tracks used about 2.3 GB of memory in Chrome on Windows. See **Help** for more examples.
+Both take WAV, FLAC and MP3. For Browser, use mono or stereo at 44.1 or 48 kHz. A pair of five-minute stereo tracks used about 2.5 GB of memory in Chrome on Windows. See **Help** for more examples.
 
 Like the sound? Save a reference profile in **Details**. Next time, drop the `.mgprofile` file on the right in either edition.
 
 You'll also find earlier versions of Matchering in [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) and the [community node for ComfyUI](https://github.com/MuziekMagie/ComfyUI-Matchering) (archived).
 
 ## Run locally
+
+[Check file limits](#browser-or-local) or [see how to master your first track](#how-it-works).
 
 ### Python with uvx
 

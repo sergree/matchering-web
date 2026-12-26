@@ -135,9 +135,10 @@ def _unusable(folder: str, error: OSError) -> str:
 
 def _announce(host: str, port: int, allowed_host: str | None) -> None:
     """Say that the server is ready, and where its page is."""
-    print(f"Matchering Web is at http://{host}:{port}/", flush=True)
+    address = "127.0.0.1" if host == HOST else host
+    print(f"Matchering Web is at http://{address}:{port}/", flush=True)
     if allowed_host is not None:
-        print(f"Devices of the network may open http://{allowed_host}/", flush=True)
+        print(f"Devices on your network can open http://{allowed_host}/", flush=True)
 
 
 if __name__ == "__main__":
