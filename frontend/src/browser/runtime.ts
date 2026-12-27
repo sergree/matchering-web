@@ -4,6 +4,7 @@
 import code from "./mastering.py?raw"
 import { base } from "./download"
 import type { Bundle } from "./download"
+import type { StartupStep } from "./rules"
 
 export interface Python {
   loadPackage: (names: string[]) => Promise<void>
@@ -30,7 +31,7 @@ async function verifiedModule(bytes: Blob) {
   }
 }
 
-export async function initialize(bundle: Bundle): Promise<Python> {
+export async function initialize(bundle: Bundle, starting: (step: StartupStep) => void): Promise<Python> {
   // Pyodide requests its own packages by URL. Serve only the already verified bytes.
   globalThis.fetch = async input => {
     const url = input instanceof Request ? input.url : String(input)
@@ -46,7 +47,9 @@ export async function initialize(bundle: Bundle): Promise<Python> {
     loadPyodide: (options: { indexURL: string; createPyodideModule: unknown }) => Promise<Python>
   }
   const py = await loadPyodide({ indexURL: base, createPyodideModule: module.default })
+  starting("packages")
   await py.loadPackage(["numpy", "scipy", "soundfile"])
+  starting("core")
   py.unpackArchive(await bundle.get("core")!.arrayBuffer(), "zip")
   bundle.clear()
   py.runPython(code + "\nsession = Session()")

@@ -33,8 +33,6 @@ Both take WAV, FLAC and MP3. For Browser, use mono or stereo at 44.1 or 48 kHz. 
 
 Like the sound? Save a reference profile in **Details**. Next time, drop the `.mgprofile` file on the right in either edition.
 
-You'll also find earlier versions of Matchering in [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) and the [community node for ComfyUI](https://github.com/MuziekMagie/ComfyUI-Matchering) (archived).
-
 ## Run locally
 
 [Check file limits](#browser-or-local) or [see how to master your first track](#how-it-works).

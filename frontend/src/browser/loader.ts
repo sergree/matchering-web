@@ -22,9 +22,8 @@ async function connect(port: MessagePort) {
   if (!bundle) {
     try {
       bundle = await download(core, [info.size, info.integrity], percent => {
-        self.postMessage({ type: "download", percent })
+        port.postMessage({ type: "download", percent })
       })
-      self.postMessage({ type: "starting" })
     } catch (error) {
       fail(error instanceof Error ? error.message : "Couldn’t load the audio engine.")
       return

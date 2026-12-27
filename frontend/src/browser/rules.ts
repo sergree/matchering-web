@@ -90,9 +90,23 @@ export type Request =
   | { type: "clear" }
 
 type Audio = Record<"wav16" | "wav24" | "preview_target" | "preview_result", ArrayBuffer> & { wav32?: ArrayBuffer }
-export type Reply =
+
+export const startupSteps = ["runtime", "packages", "core"] as const
+export type StartupStep = typeof startupSteps[number]
+export type Startup =
   | { type: "download"; percent: number }
-  | { type: "starting" | "ready" }
+  | { type: "starting"; step: StartupStep }
+  | { type: "ready" }
+
+export function startupProgress(current: Startup, update: Startup): Startup {
+  // After a cancellation the replacement worker starts behind the editor.
+  if (current.type === "ready") return current
+  if (update.type === "download" && update.percent === 100) return { type: "starting", step: "runtime" }
+  return update
+}
+
+export type Reply =
+  | Startup
   | { type: "failed"; message: string }
   | { type: "invalid"; id?: string; local?: boolean; message: string }
   | { type: "checked"; count?: number }

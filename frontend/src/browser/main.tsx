@@ -14,8 +14,8 @@ import type { Keep } from "../session"
 import { progress } from "../status"
 import { changeScreen } from "../transition"
 import { BrowserHelp, Local, Mode } from "./About"
-import { filename, fitSelection, formats, limits, selectionHint, selectionProblem } from "./rules"
-import type { Reply, Source } from "./rules"
+import { filename, fitSelection, formats, limits, selectionHint, selectionProblem, startupSteps } from "./rules"
+import type { Reply, Source, Startup } from "./rules"
 import { useEngine } from "./useEngine"
 import versions from "../../build/versions.json?raw"
 import app from "../App.module.css"
@@ -52,6 +52,32 @@ function withUnavailableDetails(job: Job): Job {
   return { ...job, items: [{ ...item, details: { state: "failed", error } }] }
 }
 
+function StartupProgress({ startup }: { startup: Startup }) {
+  if (startup.type === "download") return (
+    <>
+      <div role="status">Loading the audio engine…</div>
+      <div className={s.download}>
+        <progress value={startup.percent} max={100} aria-label="Engine download" />
+        <span aria-hidden="true">{startup.percent}%</span>
+      </div>
+    </>
+  )
+
+  const active = startup.type === "starting" ? startup.step : undefined
+  const step = active ? startupSteps.indexOf(active) + 1 : startupSteps.length
+  return (
+    <div role="status" aria-atomic="true">
+      Starting Matchering…
+      <div className={s.download}>
+        <div className={s.steps} aria-hidden="true">
+          {startupSteps.map(name => <span key={name} className={name === active ? s.active : undefined} />)}
+        </div>
+        <span>Step {step} of {startupSteps.length}</span>
+      </div>
+    </div>
+  )
+}
+
 function Browser() {
   const [tracks, setTracks] = useState<Source[]>([])
   const [settings, configure] = useState(defaults)
@@ -64,7 +90,8 @@ function Browser() {
   const [entered, setEntered] = useState(false)
   const selection = useRef<{ files: Source[]; total: number; replace?: string } | null>(null)
   const urls = useRef<string[]>([])
-  const { status, percent, preparing, failure, send, restart, cancel } = useEngine(receive)
+  const { startup, preparing, failure, send, restart, cancel } = useEngine(receive)
+  const booting = startup.type !== "ready"
   const mix = tracks.find(t => t.side === "mix")
   const refs = tracks.filter(t => t.side === "reference")
   const deck = tracks.map(t => ({ ...t, key: t.id }))
@@ -75,7 +102,7 @@ function Browser() {
   }, [send])
 
   useEffect(() => {
-    if (status || !boot.current) return
+    if (booting || !boot.current) return
     if (document.hidden || !boot.current.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setEntered(true)
       return
@@ -83,7 +110,7 @@ function Browser() {
     const fade = boot.current.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "forwards" })
     fade.onfinish = () => setEntered(true)
     return () => fade.cancel()
-  }, [status])
+  }, [booting])
 
   function release() {
     urls.current.forEach(url => URL.revokeObjectURL(url))
@@ -251,13 +278,9 @@ function Browser() {
       <nav><button className={app.primary} onClick={reset}>Try again</button><Local /></nav>
     </main>
   )
-  if (status || !entered) return (
+  if (booting || !entered) return (
     <div className="boot" ref={boot}>
-      <div role="status">{status || "Starting Matchering…"}</div>
-      <div className={s.download}>
-        <progress value={percent} max={100} aria-label="Engine download" />
-        <span aria-hidden="true">{percent}%</span>
-      </div>
+      <StartupProgress startup={startup} />
       <p className={s.privacy}>No installation. Your audio stays on your device.</p>
     </div>
   )

@@ -7,7 +7,7 @@ import { test } from "node:test"
 import { base, download, readVerified } from "../src/browser/download.ts"
 import { defaults } from "../src/api.ts"
 import {
-  errorSource, filename, fitSelection, measurementResult, selectionProblem, validSettings, validSources,
+  errorSource, filename, fitSelection, measurementResult, selectionProblem, startupProgress, startupSteps, validSettings, validSources,
 } from "../src/browser/rules.ts"
 
 test("engine progress counts streamed bytes and rejects damaged or substituted files", async () => {
@@ -27,6 +27,26 @@ test("engine progress counts streamed bytes and rejects damaged or substituted f
     await assert.rejects(readVerified(new Response(data), pin, () => {}))
   }
   await assert.rejects(readVerified(new Response("abc", { status: 404 }), pin, () => {}))
+})
+
+test("the last byte switches the download percentage to startup steps", () => {
+  let state = { type: "download", percent: 0 }
+  state = startupProgress(state, { type: "download", percent: 99 })
+  assert.deepEqual(state, { type: "download", percent: 99 })
+  state = startupProgress(state, { type: "download", percent: 100 })
+  assert.deepEqual(state, { type: "starting", step: startupSteps[0] })
+  for (const step of startupSteps.slice(1)) {
+    state = startupProgress(state, { type: "starting", step })
+    assert.deepEqual(state, { type: "starting", step })
+  }
+  assert.deepEqual(startupProgress(state, { type: "ready" }), { type: "ready" })
+})
+
+test("restarting the processor after cancel keeps the editor on screen", () => {
+  const ready = { type: "ready" }
+  for (const step of startupSteps) {
+    assert.equal(startupProgress(ready, { type: "starting", step }), ready)
+  }
 })
 
 test("a failed engine download identifies the component and the host", async t => {
