@@ -1,6 +1,6 @@
 [project]
 name = "matchering-web"
-version = "1.0.0"
+version = "1.0.1"
 description = "Self-hosted reference mastering with Matchering"
 readme = "README.md"
 license = "GPL-3.0-or-later"
