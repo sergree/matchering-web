@@ -2,15 +2,15 @@
 // GPLv3, see LICENSE for more details.
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
-import type { Request, Reply } from "./rules"
+import { startupProgress } from "./rules"
+import type { Request, Reply, Startup } from "./rules"
 
-const loading = "Loading the audio engine…"
+const initial: Startup = { type: "download", percent: 0 }
 
 export function useEngine(receive: (reply: Reply) => void) {
   const [attempt, setAttempt] = useState(0)
-  const [status, setStatus] = useState(loading)
+  const [startup, setStartup] = useState<Startup>(initial)
   const [failure, setFailure] = useState("")
-  const [percent, setPercent] = useState(0)
   const [preparing, setPreparing] = useState(false)
   const port = useRef<MessagePort | null>(null)
   const reconnect = useRef<(() => void) | null>(null)
@@ -55,9 +55,15 @@ export function useEngine(receive: (reply: Reply) => void) {
     function onReply({ data }: MessageEvent<Reply>) {
       if (stopped) return
       switch (data.type) {
-        case "download": waitForProgress(); setPercent(data.percent); break
-        case "starting": waitForProgress(); setStatus("Starting Matchering…"); break
-        case "ready": clearTimeout(timeout); setStatus(""); setPreparing(false); break
+        case "download":
+        case "starting":
+        case "ready":
+          if (data.type === "ready") {
+            clearTimeout(timeout)
+            setPreparing(false)
+          } else waitForProgress()
+          setStartup(current => startupProgress(current, data))
+          break
         case "failed": fail(data.message); break
         default: deliver(data)
       }
@@ -91,11 +97,10 @@ export function useEngine(receive: (reply: Reply) => void) {
 
   function restart() {
     setPreparing(false)
-    setPercent(0)
+    setStartup(initial)
     setFailure("")
-    setStatus(loading)
     setAttempt(n => n + 1)
   }
 
-  return { status, percent, preparing, failure, send, restart, cancel }
+  return { startup, preparing, failure, send, restart, cancel }
 }
