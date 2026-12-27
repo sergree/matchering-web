@@ -127,7 +127,7 @@ async function measure() {
 self.onmessage = async ({ data }: MessageEvent<{ port: MessagePort; bundle: Bundle }>) => {
   port = data.port
   try {
-    py = await initialize(data.bundle)
+    py = await initialize(data.bundle, step => send({ type: "starting", step }))
     py.globals.set("progress", (stage: string) => send({ type: "progress", stage }))
   } catch {
     send({ type: "failed", message: "Couldn’t start the audio engine." })

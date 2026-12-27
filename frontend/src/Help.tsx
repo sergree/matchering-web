@@ -23,7 +23,7 @@ export function Help({ limits, children, guide }: Props) {
         Next time, drop the .mgprofile file on the right.</p>
       {children}
       <nav>
-        <a href="https://github.com/sergree/matchering/wiki/FAQ" target="_blank" rel="noreferrer">
+        <a href="https://sergree.github.io/matchering/docs/faq.html" target="_blank" rel="noreferrer">
           FAQ <span aria-hidden="true">&#8599;</span>
         </a>
         {guide}

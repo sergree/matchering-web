@@ -222,6 +222,7 @@ def test_separate_static_builds() -> None:
 
     libraries = (BRIDGE.parents[2] / "browser-libraries.txt").read_text(encoding="utf-8").strip()
     for folder, code in ((local, installed), (browser, static)):
+        assert "https://sergree.github.io/matchering/docs/faq.html" in code
         assert "./third-party-notices.txt" in code
         assert not (folder / "bundled-licenses.json").exists()
         notices = (folder / "third-party-notices.txt").read_text(encoding="utf-8")
